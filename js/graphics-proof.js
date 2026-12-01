@@ -66,6 +66,55 @@ renderTable(document.getElementById('gfxTable'), queue, [
 ], { onRow: r => openAdCard(r.id), empty: 'התור ריק — כל הכבוד! 🎉' });
 }
 
+/* ==================== עדכון במייל על כל פעולה של הגרפיקאית ====================
+   שלב ראשון (01.12.2026): כל פעולה שהגרפיקאית עושה במערכת — העלאה / החלפה / הסרה
+   של קובץ עיצוב, פרוף מוכן, מוכן לשיבוץ, עמודי כתבות, PDF לאישור / לדפוס —
+   נשלחת במייל למנהל. הכתובת: get_fixes_notify_email (אותה כתובת של "בעיות לתיקון").
+   נושא קבוע "[גרפיקה]" לסינון. רץ ברקע — כשל במייל לא עוצר את הפעולה עצמה.
+   opts: { adId, issueId, lines: [שורות נוספות], attach: {filename, bytes, contentType} } */
+async function gfxActivityMail(action, opts) {
+  try {
+    if (!profile || profile.role !== 'graphics') return;
+    opts = opts || {};
+    let to = '';
+    try { const { data, error } = await db.rpc('get_fixes_notify_email'); if (!error && data) to = String(data).trim(); } catch (_e) { }
+    if (!to) to = String((cache.settings || {}).fixes_notify_email || '').trim() || '@@PAPER_EMAIL@@';
+    const lines = [];
+    let title = '';
+    if (opts.adId) {
+      let a = (typeof _ads !== 'undefined' && (_ads || []).find(x => x.id === opts.adId)) || null;
+      if (!a) { try { a = (await run(db.from('ads').select('id,title,customer_id,issue_id,proof_round').eq('id', opts.adId).limit(1)))[0]; } catch (_e) { } }
+      if (a) {
+        title = a.title || ('מודעה #' + a.id);
+        lines.push('מודעה: ' + title);
+        const cn = nameOf('customers', a.customer_id); if (cn) lines.push('לקוח: ' + cn);
+        const iss = nameOf('issues', a.issue_id, 'issue'); if (iss) lines.push('גיליון: ' + iss);
+      }
+      try {
+        const f = await run(db.from('ad_files').select('storage_path,file_name').eq('ad_id', opts.adId).eq('kind', 'design').order('created_at', { ascending: false }).limit(1));
+        if (f.length) {
+          const { data } = await db.storage.from('ad-files').createSignedUrl(f[0].storage_path, 7 * 24 * 3600);
+          if (data && data.signedUrl) lines.push('קובץ העיצוב (' + (f[0].file_name || 'קובץ') + '): ' + data.signedUrl);
+        }
+      } catch (_e) { }
+    }
+    if (opts.issueId && !opts.adId) {
+      const iss = nameOf('issues', opts.issueId, 'issue') || (typeof _fpIssue !== 'undefined' && _fpIssue && _fpIssue.id === opts.issueId ? _fpIssue.issue_number : '');
+      if (iss) { lines.push('גיליון: ' + iss); title = title || ('גיליון ' + iss); }
+    }
+    (opts.lines || []).forEach(l => l && lines.push(l));
+    const who = profile.full_name || 'הגרפיקאית';
+    const subject = '[גרפיקה] ' + action + (title ? ' — ' + title : '');
+    const body = `${who}: ${action}\nזמן: ${new Date().toLocaleString('he-IL')}\n\n${lines.join('\n')}\n\n— עדכון אוטומטי מהמערכת`;
+    const payload = { to, subject, body };
+    if (opts.attach && opts.attach.bytes && opts.attach.bytes.length <= 8 * 1024 * 1024 && typeof _commB64 === 'function') {
+      payload.attachments = [{ filename: opts.attach.filename, content: _commB64(opts.attach.bytes), contentType: opts.attach.contentType || 'application/pdf' }];
+    }
+    const { data, error } = await db.functions.invoke('send-email', { body: payload });
+    if (error || (data && data.ok === false)) console.warn('gfx activity mail', error || data);
+  } catch (e) { console.warn('gfx activity mail', e); }
+}
+
 /* "ראיתי" — מפתח לכל מודעה בתור (כולל סבב תיקון), כדי שהפעמון יתריע רק על חדשות.
    נשמר בדפדפן של הגרפיקאית בלבד (נוחות, לא מקור אמת). */
 function gfxSeenKey(a) { return a.id + ':' + (a.revision_note ? 'r' + (a.proof_round || 0) : 'n'); }
@@ -84,6 +133,7 @@ if (!confirm('לסמן שהעיצוב מוכן ולאשר לשיבוץ?')) retur
 const a = _gfxQueue.find(x => x.id === id) || {};
 await run(db.from('ads').update({ status: a.page_number ? 'placed' : 'approved', revision_note: null }).eq('id', id), 'אישור לשיבוץ');
 try { await addInteraction('ad', id, '✓ עוצב בגרפיקה ואושר לשיבוץ (מודעה קבועה)'); } catch (e) { }
+gfxActivityMail('מודעה קבועה עוצבה ואושרה לשיבוץ', { adId: id });
 toast('✓ אושר לשיבוץ');
 openPage('graphics');
 }
@@ -115,6 +165,7 @@ await run(db.from('ads').update({ status: 'proof', proof_round: round, proof_mgm
 try { await db.from('ads').update({ proof_ready_at: new Date().toISOString(), proof_reminders_sent: 0, proof_last_reminder_at: null }).eq('id', id); } catch (e) { }
 await addInteraction('ad', id, 'פרוף מוכן (סבב ' + round + ') — ממתין לאישור הנהלה ולקוח');
 const sent = await proofSendCustomerEmail(id, { ...a, proof_round: round });
+gfxActivityMail('פרוף מוכן (סבב ' + round + ')', { adId: id, lines: [sent ? 'מייל אישור נשלח ללקוח.' : '⚠️ המייל ללקוח לא נשלח — כדאי לשלוח לו את הקישור בוואטסאפ.'] });
 toast(sent ? '✓ הפרוף סומן כמוכן — מייל אישור נשלח ללקוח' : 'הפרוף סומן כמוכן — ממתין לאישורים (המייל לא נשלח, ר\' פרטים)');
 document.getElementById('viewBack')?.classList.remove('open');
 openPage(currentPage === 'graphics' ? 'graphics' : currentPage);

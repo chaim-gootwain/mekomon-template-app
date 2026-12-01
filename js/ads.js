@@ -470,6 +470,8 @@ async function _adUploadFiles(adId, files, kind) {
     ok.push(file.name);
   }
   if (ok.length) await addInteraction('ad', adId, (ok.length > 1 ? 'הועלו קבצים: ' : 'הועלה קובץ: ') + ok.join(', '));
+  if (ok.length && kind === 'design' && typeof gfxActivityMail === 'function')
+    gfxActivityMail(ok.length > 1 ? 'הועלו קבצי עיצוב' : 'הועלה קובץ עיצוב', { adId, lines: ['קבצים: ' + ok.join(', ')] });
   return { ok, failed };
 }
 
@@ -503,6 +505,7 @@ if (!confirm(`להסיר את הקובץ "${f.file_name || 'קובץ'}"?`)) retu
 try { await _adFileDelete(f); }
 catch (e) { toast('שגיאה בהסרה: ' + (e.message || e), true); return; }
 await addInteraction('ad', adId, `הוסר קובץ: ${f.file_name || 'קובץ'}`);
+if (f.kind === 'design' && typeof gfxActivityMail === 'function') gfxActivityMail('הוסר קובץ עיצוב', { adId, lines: ['הקובץ שהוסר: ' + (f.file_name || 'קובץ')] });
 toast('הקובץ הוסר');
 openAdCard(adId);
 }
@@ -530,6 +533,7 @@ if (insErr) { await db.storage.from('ad-files').remove([path]); toast('שגיא�
 try { await _adFileDelete(old); }
 catch (e) { toast('הקובץ החדש נשמר, אבל הישן לא הוסר: ' + (e.message || e), true); }
 await addInteraction('ad', adId, `הוחלף קובץ: ${old.file_name || 'קובץ'} ← ${file.name}`);
+if (old.kind === 'design' && typeof gfxActivityMail === 'function') gfxActivityMail('הוחלף קובץ עיצוב', { adId, lines: ['הקובץ הקודם: ' + (old.file_name || 'קובץ'), 'הקובץ החדש: ' + file.name] });
 toast('הקובץ הוחלף');
 openAdCard(adId);
 }
@@ -684,6 +688,7 @@ const kind = replacing ? s.cur[0].kind : (profile.role === 'graphics' ? 'design'
 await run(db.from('ad_files').insert({ ad_id: s.adId, storage_path: path, file_name: file.name, kind, uploaded_by: profile.id }));
 await addInteraction('ad', s.adId, `הועלה קובץ: ${file.name}`);
 const warn = await _adCopyDropOld(s);
+if (kind === 'design' && typeof gfxActivityMail === 'function') gfxActivityMail(replacing ? 'הוחלף קובץ עיצוב' : 'הועלה קובץ עיצוב', { adId: s.adId, lines: ['שם הקובץ: ' + file.name] });
 toast((replacing ? 'הקובץ הוחלף' : 'הקובץ הועלה') + warn, !!warn);
 await _adCopyMaybeGfx(s);
 _adCopyState = null;
