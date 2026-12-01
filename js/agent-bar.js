@@ -60,6 +60,21 @@ function _abFmtTalk(sec) {
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
   return h ? `${h}:${String(m).padStart(2, '0')}` : `${m} דק'`;
 }
+/* נתוני Voicenter נשמרים בדפדפן (לכל משתמש, ליום הנוכחי) — כדי שריענון הדף
+   לא יאפס את מוני השיחות. בלי זה, אחרי ריענון הפס פנה מיד ל-Voicenter, ואם
+   הקריאה נכשלה (למשל מגבלת הקצב של ה-API) המונה נפל ל-call_log — לחיצות
+   "חייג" בלבד — והציג 0 לסוכן שמחייג מהטלפון. */
+function _abVcKey() { return 'ab_vc_' + (profile?.id || ''); }
+function _abVcLoad(today) {
+  try {
+    const o = JSON.parse(localStorage.getItem(_abVcKey()) || 'null');
+    if (o && o.t === today && o.data && o.data.ok) { _abVc = o.data; _abVcAt = Number(o.at) || 0; }
+  } catch (e) { }
+}
+function _abVcSave(today) {
+  try { localStorage.setItem(_abVcKey(), JSON.stringify({ t: today, at: _abVcAt, data: _abVc })); } catch (e) { }
+}
+
 function _abMe() {
   return (cache.agents || []).find(a => a.profile_id === profile?.id) || null;
 }
@@ -100,6 +115,7 @@ async function agentBarRefresh(forceVc) {
     const fromTs = new Date(y + 'T00:00:00').toISOString();
     const safe = p => p.catch(() => []);
     const uid = profile.id;
+    if (!_abVc) _abVcLoad(t); // אחרי ריענון — ממשיכים מהנתונים האחרונים של היום
 
     const vcDue = forceVc || !_abVc || Date.now() - _abVcAt > 180000;
     const vcP = vcDue
@@ -108,7 +124,7 @@ async function agentBarRefresh(forceVc) {
         .catch(e => ({ ok: false, error: String(e?.message || e) }))
       : Promise.resolve(_abVc);
 
-    const [calls, att, audit, notes, quotes, vc] = await Promise.all([
+    const [calls, att, audit, notes, quotes, vcRes] = await Promise.all([
       safe(runAll((f, to) => db.from('call_log').select('created_at,target,entity_type,entity_id').eq('user_id', uid).gte('created_at', fromTs).order('id').range(f, to), 'שיחות')),
       safe(runAll((f, to) => db.from('attendance').select('clock_in,clock_out').eq('profile_id', uid).gte('clock_in', fromTs).order('id').range(f, to), 'נוכחות')),
       safe(runAll((f, to) => db.from('audit_log').select('table_name,row_id,action,field,new_value,at').eq('user_id', uid).in('table_name', ['leads', 'charges', 'payments']).gte('at', fromTs).order('id').range(f, to), 'פעולות')),
@@ -116,7 +132,14 @@ async function agentBarRefresh(forceVc) {
       safe(runAll((f, to) => db.from('quotes').select('created_at').eq('created_by', uid).gte('created_at', fromTs).order('id').range(f, to), 'הצעות')),
       vcP,
     ]);
-    if (vcDue) { _abVc = vc; _abVcAt = Date.now(); }
+    let vc = vcRes;
+    if (vcDue) {
+      _abVcAt = Date.now();
+      if (vcRes && vcRes.ok) { _abVc = vcRes; _abVcSave(t); }
+      else if (_abVc && _abVc.ok && _abVc.days && (_abVc.days[t] || _abVc.days[y])) {
+        vc = _abVc; // הקריאה נכשלה — נשארים עם הנתונים האחרונים שהצליחו (ולא נופלים ל-0)
+      } else _abVc = vcRes;
+    }
 
     const B = () => ({
       calls: 0, answered: null, unanswered: null, talk: null, leads: new Set(), statusCh: 0, notes: 0, meetings: 0,
