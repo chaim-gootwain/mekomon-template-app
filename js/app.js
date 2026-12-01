@@ -281,6 +281,11 @@ jobs.push(db.from('ads').select('id,title,status,customer_id').eq('status', 'rec
 if (['admin', 'editor'].includes(role))
 jobs.push(db.from('articles').select('id,title,status,deadline').not('status', 'in', '("published")').then(r => q.articles = r.data || []));
 jobs.push(db.from('issues').select('*').gte('publish_date', today()).order('publish_date').limit(1).then(r => q.nextIssue = (r.data || [])[0]));
+// גרפיקה: התור שלה + מה שממתין לאישור (לוח העבודה שלה בדף הראשי)
+if (role === 'graphics') {
+jobs.push(db.from('ads').select('id,title,status,issue_id,revision_note,proof_mgmt_at,proof_cust_at,queue_order,created_at').in('status', ['in_graphics', 'proof']).then(r => q.gfx = r.data || []));
+jobs.push(db.from('issues').select('id,issue_number,ads_deadline').not('status', 'in', '("closed","published")').then(r => q.gfxIss = r.data || []));
+}
 if (role === 'admin')
 jobs.push(db.from('attendance').select('id,profile_id').is('clock_out', null).then(r => q.present = r.data || []));
 await Promise.all(jobs);
@@ -308,6 +313,20 @@ stats += stat(money(open), 'חוב פתוח (' + q.charges.length + ' חיובי
 }
 if (q.articles) stats += stat(q.articles.length, 'כתבות בעבודה');
 if (q.present) stats += stat(q.present.length, 'נוכחים כעת');
+if (q.gfx) {
+const im = {}; (q.gfxIss || []).forEach(i => im[i.id] = i);
+const now = Date.now(), soon = now + 48 * 3600 * 1000;
+const dl = a => { const i = im[a.issue_id]; const t = i && i.ads_deadline ? new Date(i.ads_deadline).getTime() : NaN; return isNaN(t) ? null : t; };
+q.gfxQ = q.gfx.filter(a => a.status === 'in_graphics');
+q.gfxP = q.gfx.filter(a => a.status === 'proof');
+const urgent = q.gfxQ.filter(a => { const t = dl(a); return t != null && t <= soon; }).length;
+const rev = q.gfxQ.filter(a => a.revision_note).length;
+stats += stat(q.gfxQ.length, 'מודעות בתור שלך' + (urgent ? ` · <b style="color:var(--danger)">${urgent} דחופות</b>` : ''), urgent ? 'red' : (q.gfxQ.length ? 'gold' : ''));
+stats += stat(rev, 'חזרו לתיקון', rev ? 'gold' : '');
+stats += stat(q.gfxP.length, 'ממתינות לאישור לקוח/הנהלה');
+q.gfxQ.sort((a, b) => ((a.queue_order == null ? 1e9 : a.queue_order) - (b.queue_order == null ? 1e9 : b.queue_order)) || String(a.created_at).localeCompare(String(b.created_at)));
+q.gfxDl = dl; q.gfxNow = now;
+}
 
 /* --- הגיליון הקרוב --- */
 let issueBox = '';
@@ -336,6 +355,14 @@ if (q.articles) {
 const late = q.articles.filter(a => a.deadline && a.deadline < today());
 lists += dashList('כתבות באיחור', late.slice(0, 8).map(a =>
 `<li onclick="openPage('articles')" style="cursor:pointer"><span>${esc(a.title)}</span><span style="color:var(--danger)">${heDate(a.deadline)}</span></li>`), 'אין איחורים 👍');
+}
+if (q.gfxQ) {
+lists += dashList('הבאות בתור', q.gfxQ.slice(0, 8).map(a => {
+const t = q.gfxDl(a), late = t != null && t < q.gfxNow;
+return `<li onclick="openPage('graphics')" style="cursor:pointer"><span>${esc(a.title)}${a.revision_note ? ' <span class="pill amber">בתיקון</span>' : ''}</span><span class="muted" style="${late ? 'color:var(--danger);font-weight:700' : ''}">${t != null ? heDateTime(new Date(t).toISOString()) : ''}</span></li>`;
+}), 'התור ריק 🎉');
+lists += dashList('ממתינות לאישור', q.gfxP.slice(0, 8).map(a =>
+`<li onclick="openPage('graphics')" style="cursor:pointer"><span>${esc(a.title)}</span><span class="muted">${!a.proof_cust_at && !a.proof_mgmt_at ? 'לקוח + הנהלה' : !a.proof_cust_at ? 'ממתין ללקוח' : 'ממתין להנהלה'}</span></li>`), 'אין ממתינות');
 }
 lists += '</div>';
 

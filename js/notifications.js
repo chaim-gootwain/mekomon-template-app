@@ -27,7 +27,19 @@ async function notifBuild() {
     jobs.push(db.from('charges').select('id,customer_id,amount,status,due_date')
       .in('status', ['pending', 'invoiced', 'partial', 'overdue']).then(r => charges = r.data || []));
   }
+  // גרפיקה: התור שלה (חדשות + חזרו לתיקון) — הפעמון מתריע על מה שעוד לא ראתה בתור
+  let gfxAds = [];
+  if (role === 'graphics') {
+    jobs.push(db.from('ads').select('id,title,proof_round,revision_note,issue_id')
+      .eq('status', 'in_graphics').then(r => gfxAds = r.data || []));
+  }
   await Promise.all(jobs);
+  if (gfxAds.length && typeof gfxSeenKey === 'function') {
+    const seen = new Set(gfxSeenLoad());
+    gfxAds.filter(a => !seen.has(gfxSeenKey(a))).forEach(a => items.push(a.revision_note
+      ? { type: 'gfx', prio: 0, icon: '✎', text: 'חזרה לתיקון — ' + (a.title || 'מודעה'), sub: a.revision_note, onclick: "openPage('graphics')" }
+      : { type: 'gfx', prio: 0, icon: '🎨', text: 'מודעה חדשה בתור — ' + (a.title || 'מודעה'), sub: 'לחצי לפתיחת תור הגרפיקה', onclick: "openPage('graphics')" }));
+  }
   const leads = myLeads.filter(l => l.follow_up && l.follow_up <= T);
 
   // לידים "רדומים": בלי מעקב מתוזמן, ובלי שום נגיעה (רישום ביומן) X ימים
