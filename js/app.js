@@ -66,6 +66,7 @@ buildShell(); show('app'); await refreshCache(); await updateClockButton(); open
 }
 _roleGuardsInstall();
 _settingsTilesInstall();
+_saveAppBaseUrl();
 buildShell();
 show('app');
 await refreshCache();
@@ -121,6 +122,21 @@ function _settingsTilesInstall() {
   };
   wrapped._tiles = true;
   Pages.settings.render = wrapped;
+}
+
+/* כתובת האתר נשמרת בהגדרות (מנהל בלבד) — פונקציות השרת (תזכורות פרוף) בונות ממנה
+   את קישור האישור ללקוח, כי בשרת אין location */
+function _saveAppBaseUrl() {
+  try {
+    if (!profile || profile.role !== 'admin' || !/^https:/.test(location.protocol)) return;
+    const base = location.href.replace(/[?#].*$/, '').replace(/index\.html$/, '').replace(/\/$/, '');
+    setTimeout(async () => {
+      try {
+        const cur = (cache.settings || {}).app_base_url;
+        if (cur !== base) { await db.from('settings').upsert({ key: 'app_base_url', value: base }); cache.settings.app_base_url = base; }
+      } catch (e) { }
+    }, 4000);
+  } catch (e) { }
 }
 
 function show(id) {
