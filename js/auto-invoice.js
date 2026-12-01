@@ -313,6 +313,14 @@ async function autoInvoiceAfterVerify(issue) {
               `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#fff7ed;border:1px solid #fed7aa;display:flex;gap:8px;align-items:center;flex-wrap:wrap">⚠ <b>${esc(p.what || '')}</b> — ${esc(p.st === 'nomail' ? 'מסמך ' + (p.num || '') + ' הופק, המייל לא יצא' : (p.why || 'לא הופק'))}${p.st === 'nomail' && p.why ? ' (' + esc(p.why) + ')' : ''} <span class="muted">· מאז ${esc(p.since || '')}</span>
               <button class="btn btn-sm btn-ghost" style="margin-right:auto" onclick="aiPendingDone('${esc(p.k)}', ${id})">✓ טופל</button></div>`).join('') + '</div>');
             (document.getElementById('ccBilling') || modal).appendChild(div);
+            if (typeof invFixedNote === 'function') {
+              const fx = invFixedNote(id);
+              const d2 = document.createElement('div');
+              d2.style.cssText = div.style.cssText;
+              d2.innerHTML = `<span><b>משפט קבוע בחשבונית:</b> ${fx ? '<span class="pill amber">' + esc(fx) + '</span>' : '<span class="muted">אין</span>'}</span>
+                <button class="btn btn-sm btn-ghost" onclick="invFixedNoteEdit(${id})">${fx ? '✏️ עריכה' : '➕ הוספה'}</button>`;
+              (document.getElementById('ccBilling') || modal).appendChild(d2);
+            }
           }
         }
       } catch (e) { console.error('auto-invoice card', e); }

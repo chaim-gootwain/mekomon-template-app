@@ -697,6 +697,30 @@ function invAskEmailAndSend(cid, doc, kind, payUrl) {
 
 /* opts.stay — הפקה רצופה (חיוב הגיליון): לא קופצים לכרטיס הלקוח אחרי ההפקה,
    רק הודעת אישור + התראה אם ללקוח אין מייל, והקורא חוזר לרשימה ללקוח הבא */
+/* משפט קבוע בחשבונית ללקוח — settings.invoice_fixed_notes = {"<cid>": "טקסט"}.
+   מתווסף להערות של כל מסמך שמופק ללקוח דרך invCall (גיליון / חודשי / אוטומטי / ידני). */
+const INV_FIXED_KEY = 'invoice_fixed_notes';
+function _invFixedMap() { try { const o = JSON.parse((cache.settings || {})[INV_FIXED_KEY] || '{}'); return (o && typeof o === 'object') ? o : {}; } catch (e) { return {}; } }
+function invFixedNote(cid) { return cid ? String(_invFixedMap()[String(Number(cid))] || '').trim() : ''; }
+async function invFixedNoteEdit(cid) {
+  if (typeof profile === 'undefined' || profile.role !== 'admin') return;
+  cid = Number(cid);
+  const cur = invFixedNote(cid);
+  const v = prompt('משפט קבוע שיופיע בהערות של כל חשבונית ללקוח זה (ריק = ללא):', cur);
+  if (v === null) return;
+  const m = _invFixedMap();
+  const t = String(v).replace(/\s+/g, ' ').trim().slice(0, 300);
+  if (t) m[String(cid)] = t; else delete m[String(cid)];
+  const val = JSON.stringify(m);
+  try {
+    await run(db.from('settings').upsert({ key: INV_FIXED_KEY, value: val }, { onConflict: 'key' }));
+    if (cache.settings) cache.settings[INV_FIXED_KEY] = val;
+    toast(t ? '✓ המשפט יופיע בכל חשבונית של הלקוח' : 'המשפט הקבוע הוסר');
+    try { await addInteraction('customer', cid, t ? '🧾 משפט קבוע בחשבונית: ' + t : '🧾 הוסר המשפט הקבוע בחשבונית'); } catch (e) { }
+  } catch (e) { toast('שמירה נכשלה', true); }
+  if (typeof openCustomerCard === 'function') openCustomerCard(cid);
+}
+
 async function invCall(body, opts = {}) {
   toast('מפיק מסמך...');
   try {
@@ -705,6 +729,9 @@ async function invCall(body, opts = {}) {
     const _origComment = body.comment;
     const _payUrl = await invPayLinkFor(body);
     if (_payUrl) body.comment = (body.comment ? body.comment + ' · ' : '') + 'לתשלום מאובטח באשראי: ' + _payUrl;
+    // משפט קבוע ללקוח (כרטיס הלקוח → כספים) — בראש ההערות, בשורה נפרדת ובולטת
+    const _fixed = invFixedNote(body.customer_id);
+    if (_fixed) body.comment = '★★ ' + _fixed + ' ★★' + (body.comment ? '\n' + body.comment : '');
     const _payMode = body.pay_link; delete body.pay_link;
     const { data, error } = await db.functions.invoke('ezcount-doc', { body });
     // ספר החוב / התיאור הפנימי — בלי הקישור
