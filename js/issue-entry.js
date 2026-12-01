@@ -63,7 +63,10 @@ ${canWrite ? `<div class="card card-pad" style="margin-bottom:16px">
 <div class="field"><label>שלב עסקה</label><select id="ieStage">${stageOpts}</select></div>
 <div class="field"><label>עסקה: סה"כ פרסומים (רק אם פותחים עסקה חדשה)</label><input id="ieDealTotal" type="number" dir="ltr" placeholder="למשל 10"></div>
 <div class="field"><label>הערה / מיקום מבוקש (מוצג בריחוף — לא בשם המודעה)</label><input id="ieDesc"></div>
-<div class="field"><label>הנחיה לעיצוב (אם נשאר ריק — המודעה תעבור לוועדה במקום לגרפיקה)</label><textarea id="ieGfxNote" rows="2" placeholder="למשל: לפי הפרסום הקודם / קובץ מצורף / הנחיות ללקוח..."></textarea></div>
+<div class="field"><label>עיצוב</label><select id="ieDesign">
+<option value="gfx">🎨 צריך עיצוב — לתור הגרפיקה</option>
+<option value="ready">📎 הלקוח שולח קובץ מוכן — בלי גרפיקה</option></select></div>
+<div class="field"><label>הנחיה לעיצוב (אופציונלי)</label><textarea id="ieGfxNote" rows="2" placeholder="למשל: לפי הפרסום הקודם / קובץ מצורף / הנחיות ללקוח..."></textarea></div>
 </div>
 <div class="m-actions" style="margin-top:10px">
 <button class="btn" onclick="ieAddAd()">＋ הוסף מודעה לגיליון</button>
@@ -188,6 +191,7 @@ const page = Number(document.getElementById('iePage').value) || null;
 const stage = document.getElementById('ieStage').value || 'in_progress';
 const desc = (document.getElementById('ieDesc').value || '').trim();
 const gfxNote = (document.getElementById('ieGfxNote') ? document.getElementById('ieGfxNote').value : '' || '').trim();
+const needsDesign = ((document.getElementById('ieDesign') || {}).value || 'gfx') !== 'ready';
 const _title = (document.getElementById('ieTitle') ? document.getElementById('ieTitle').value : '' || '').trim();
 let discount = 0;
 if (typeof custFixedDiscountAmount === 'function') discount = custFixedDiscountAmount(_ieCust.id, price) || 0;
@@ -209,7 +213,9 @@ agent_id: _ieCust.agent_id || null,
 requested_placement: desc || null,
 issue_id: _ieIssue.id,
 page_number: page,
-status: page ? 'placed' : (gfxNote ? 'in_graphics' : 'committee'),
+// "צריך עיצוב" (ברירת המחדל) שולח לתור הגרפיקה גם בלי הנחיה — קודם מודעה בלי
+// הנחיה דילגה על הגרפיקאית והלכה לוועדה (01.12.2026)
+status: page ? 'placed' : (needsDesign ? 'in_graphics' : 'committee'),
 graphics_note: gfxNote || null,
 deal_stage: stage,
 contract_id: _contractId,
