@@ -111,6 +111,8 @@ if (!designs.length) { toast('העלה קודם את קובץ העיצוב בכ�
 const a = _ads.find(x => x.id === id) || await run(db.from('ads').select('*').eq('id', id).single());
 const round = (Number(a.proof_round) || 0) + 1;
 await run(db.from('ads').update({ status: 'proof', proof_round: round, proof_mgmt_at: null, proof_mgmt_by: null, proof_cust_at: null, revision_note: null }).eq('id', id));
+// מונה התזכורות ללקוח מתאפס לכל סבב (proof-reminders). בנפרד — בלי המיגרציה לא נכשל
+try { await db.from('ads').update({ proof_ready_at: new Date().toISOString(), proof_reminders_sent: 0, proof_last_reminder_at: null }).eq('id', id); } catch (e) { }
 await addInteraction('ad', id, 'פרוף מוכן (סבב ' + round + ') — ממתין לאישור הנהלה ולקוח');
 const sent = await proofSendCustomerEmail(id, { ...a, proof_round: round });
 toast(sent ? '✓ הפרוף סומן כמוכן — מייל אישור נשלח ללקוח' : 'הפרוף סומן כמוכן — ממתין לאישורים (המייל לא נשלח, ר\' פרטים)');

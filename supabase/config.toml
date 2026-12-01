@@ -69,3 +69,7 @@ verify_jwt = false
 
 [functions.voicenter-stats]
 verify_jwt = true
+
+[functions.proof-reminders]
+# קריאת cron — מאמתת בעצמה דרך CRON_SECRET (או מנהל מחובר), לא דרך JWT
+verify_jwt = false
