@@ -240,7 +240,7 @@ ${debtHoldBlock}
 <div><label>גודל</label><b>${esc(nameOf('priceList', a.price_item_id)) || '—'}</b></div>
 <div><label>גיליון</label><b>${esc(nameOf('issues', a.issue_id, 'issue')) || 'טרם שובץ'}</b></div>
 <div><label>עמוד</label><b>${a.page_number || '—'}</b></div>
-<div><label>מחיר</label><b>${money(a.price)}${a.discount > 0 ? ' (הנחה ' + money(a.discount) + ')' : ''}</b></div>
+${canSeePrices() ? `<div><label>מחיר</label><b>${money(a.price)}${a.discount > 0 ? ' (הנחה ' + money(a.discount) + ')' : ''}</b></div>` : ''}
 </div>
 ${adDesignFeeBlock(a)}
 ${a.content_text ? `<div class="field" style="margin-top:8px"><label>תוכן שהלקוח שלח</label>
@@ -259,6 +259,9 @@ ${['admin', 'sales', 'graphics'].includes(profile.role) ? `
 ${a.customer_id ? `<button class="btn btn-sm btn-ghost" onclick="adFileCopyOpen(${id})">📋 קובץ מפרסום קודם</button>` : ''}` : ''}
 
 <div class="m-actions" style="flex-wrap:wrap">
+${profile.role === 'graphics' && a.status === 'in_graphics' && typeof proofReady === 'function' ? (a.recurring_id
+  ? `<button class="btn btn-sm" style="background:var(--ok)" onclick="gfxRecurringDone(${id})">✓ מוכן לשיבוץ</button>`
+  : `<button class="btn btn-sm" style="background:var(--ok)" title="העלי קודם את קובץ העיצוב" onclick="proofReady(${id})">✓ פרוף מוכן</button>`) : ''}
 ${routeButtons}
 ${canRoute ? `<button class="btn btn-sm btn-ghost" onclick="adEdit(${id})">עריכה</button>` : ''}
 <button class="btn btn-sm btn-ghost" style="margin-right:auto"

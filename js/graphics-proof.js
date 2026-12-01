@@ -37,6 +37,7 @@ const ao = a.queue_order == null ? 1e9 : a.queue_order, bo = b.queue_order == nu
 return ao - bo || String(a.created_at).localeCompare(String(b.created_at));
 });
 _gfxQueue = queue;
+gfxMarkSeen(queue);
 
 el.innerHTML = `
 <div class="page-head"><h2>תור גרפיקה <span class="muted">(${queue.length})</span></h2>
@@ -65,6 +66,14 @@ renderTable(document.getElementById('gfxTable'), queue, [
 ], { onRow: r => openAdCard(r.id), empty: 'התור ריק — כל הכבוד! 🎉' });
 }
 
+/* "ראיתי" — מפתח לכל מודעה בתור (כולל סבב תיקון), כדי שהפעמון יתריע רק על חדשות.
+   נשמר בדפדפן של הגרפיקאית בלבד (נוחות, לא מקור אמת). */
+function gfxSeenKey(a) { return a.id + ':' + (a.revision_note ? 'r' + (a.proof_round || 0) : 'n'); }
+function gfxSeenLoad() { try { return JSON.parse(localStorage.getItem('gfxSeen:' + profile.id) || '[]'); } catch (e) { return []; } }
+function gfxMarkSeen(queue) {
+  try { localStorage.setItem('gfxSeen:' + profile.id, JSON.stringify(queue.map(gfxSeenKey))); } catch (e) { }
+  if (typeof notifRefresh === 'function') notifRefresh();
+}
 /* מודעה קבועה של העיתון (recurring_id) — אין לקוח לאשר פרוף: הגרפיקאית מעלה
    את העיצוב ומאשרת ישר לשיבוץ (כמו "⬆ העלאת קובץ" בבאנר בעמוד הגיליונות). */
 async function gfxRecurringDone(id) {
