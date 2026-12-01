@@ -226,7 +226,7 @@ const filesHtml = files.length
 <span>${f.kind === 'source' ? '📎 מקור מהלקוח' : '🎨 עיצוב'} — ${esc(f.file_name) || 'קובץ'}</span>
 <span style="display:flex;gap:6px">
 <button class="btn btn-sm btn-ghost" onclick="adFileOpen('${esc(f.storage_path)}')">צפייה</button>
-${canRoute ? `<button class="btn btn-sm btn-ghost" onclick="adFileReplacePick(${id},${f.id})">החלפה</button>
+${canRoute || (profile.role === 'graphics' && f.kind === 'design') ? `<button class="btn btn-sm btn-ghost" onclick="adFileReplacePick(${id},${f.id})">החלפה</button>
 <button class="btn btn-sm btn-danger-ghost" onclick="adFileRemove(${id},${f.id})">🗑 הסרה</button>` : ''}
 </span></li>`).join('')
 : '<li class="muted">אין קבצים</li>';
