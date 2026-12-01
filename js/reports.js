@@ -243,8 +243,7 @@ document.getElementById('reportArea').innerHTML = `
 let _custClips = []; // הגזירים של הדוח האחרון — להורדת ה-ZIP
 let _custClipsName = '';
 
-/* שליפת הפרסומים + קובץ הגזיר פר מודעה — משמש גם את הדוח וגם את
-   הצ'אט התפעולי (data-entry-chat, נטען אחרי הקובץ הזה בבאנדל).
+/* שליפת הפרסומים + קובץ הגזיר פר מודעה — לדוח "היסטוריית לקוח".
    מודעה בלי קובץ ב-ad_files אבל עם מספר עמוד ו-PDF שהועלה לגיליון —
    הגזיר נחתך מה-PDF של הגיליון (proofOf, עם _apBuild של ad-proof.js). */
 async function custPubsFetch(id, fromIss, toIss) {
