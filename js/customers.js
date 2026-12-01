@@ -209,7 +209,7 @@ if (n && inv) { inv.value = n.value; toast('הועתק שם הלקוח'); }
 }
 
 function customerAdd() {
-openForm('לקוח חדש', CUSTOMER_FIELDS, {}, async (rec) => {
+openForm('לקוח חדש', custFields(), {}, async (rec) => {
 // סוכן אחר (שם זהה / טלפון) — חסימה לסוכן, אישור למנהל
 await crossAgentGuard(rec, 'לקוח');
 if (rec.phone) {
@@ -232,7 +232,7 @@ openPage('customers');
    onDone(customer) נקרא אחרי היצירה כדי לבחור את הלקוח בהקשר שממנו נקרא. */
 function customerCreateFull(preName, onDone) {
 const seed = preName ? { name: String(preName).trim() } : {};
-openForm('לקוח חדש', CUSTOMER_FIELDS, seed, async (rec) => {
+openForm('לקוח חדש', custFields(), seed, async (rec) => {
 // סוכן אחר (שם זהה / טלפון) — חסימה לסוכן, אישור למנהל
 await crossAgentGuard(rec, 'לקוח');
 if (rec.phone) {
@@ -260,7 +260,7 @@ let c = (_customers || []).find(x => x.id === id);
 if (!c) c = await custLoad(id);
 if (!c) { toast('הלקוח לא נמצא', true); return; }
 document.getElementById('viewBack').classList.remove('open');
-openForm('עריכת לקוח — ' + c.name, CUSTOMER_FIELDS, c, async (rec) => {
+openForm('עריכת לקוח — ' + c.name, custFields(), c, async (rec) => {
 const _changes = _custDiff(c, rec);
 await run(db.from('customers').update(rec).eq('id', id));
 if (_changes.length) { try { await addInteraction('customer', id, '✏️ עריכה: ' + _changes.join(' · ')); } catch (e) { } }
@@ -409,7 +409,7 @@ ${_portalToken
 <div class="tabs cc-tabs" style="margin-top:16px">
 <button class="active" onclick="custTab(this,'ccAds')">מודעות<span class="cc-tcnt">${ads.length}</span></button>
 ${canMoney ? `<button onclick="custTab(this,'ccMoney')">כספים<span class="cc-tcnt">${charges.length + payments.length}</span></button>` : ''}
-${['admin', 'sales'].includes(profile.role) ? `<button onclick="custTab(this,'ccExtra')">קבצים ומשימות</button>` : ''}
+${(['admin', 'sales'].includes(profile.role) && custFilesTasksOn()) ? `<button onclick="custTab(this,'ccExtra')">קבצים ומשימות</button>` : ''}
 <div class="cc-mwrap cc-tmore">
 <button id="ccTabMore" onclick="ccMenu(event,'ccTabMenu')">עוד ▾</button>
 <div id="ccTabMenu" class="cc-menu hidden">
@@ -1046,6 +1046,28 @@ const AGENCY_FIELDS = [
     options: [{ v: 'customer', t: 'הלקוח' }, { v: 'agency', t: 'הסוכנות' }] },
   { name: 'notes', label: 'הערות', type: 'textarea', rows: 2 },
 ];
+
+/* שדות טופס הלקוח — "סוכנות פרסום" מוצג רק כשמוגדרת לפחות סוכנות אחת (הגדרות → סוכנויות) */
+function custFields() { return (cache.agencies || []).length ? CUSTOMER_FIELDS : CUSTOMER_FIELDS.filter(f => f.name !== 'agency_id'); }
+
+/* "קבצים ומשימות" בכרטיס הלקוח — מתג בהגדרות (settings.customer_files_tasks_enabled).
+   ברירת מחדל: פעיל; '0' = הלשונית וּוידג'ט המשימות בדף הבית מוסתרים (הנתונים נשמרים). */
+function custFilesTasksOn() { return String((cache.settings || {}).customer_files_tasks_enabled ?? '1') !== '0'; }
+async function custFilesTasksToggle(on) {
+  await run(db.from('settings').upsert({ key: 'customer_files_tasks_enabled', value: on ? '1' : '0' }, { onConflict: 'key' }));
+  cache.settings.customer_files_tasks_enabled = on ? '1' : '0';
+  toast(on ? 'קבצים ומשימות מוצגים בכרטיס הלקוח' : 'קבצים ומשימות הוסתרו');
+}
+function filesTasksCard() {
+  if (profile.role !== 'admin') return '';
+  return `<div class="card card-pad">
+<b>📎 קבצים ומשימות בכרטיס הלקוח</b>
+<p class="muted" style="font-size:.82rem">לשונית בכרטיס הלקוח למסמכים (חוזה, רישיון, לוגו) ולמשימות עם תאריך יעד, וּוידג'ט "משימות לביצוע" בדף הבית. כיבוי מסתיר אותם בלבד — קבצים ומשימות שכבר נשמרו לא נמחקים.</p>
+<label style="display:flex;gap:8px;align-items:center;margin-top:8px;cursor:pointer">
+<input type="checkbox" id="setFilesTasks" ${custFilesTasksOn() ? 'checked' : ''} onchange="custFilesTasksToggle(this.checked)" style="width:18px;height:18px">
+הצג קבצים ומשימות</label>
+</div>`;
+}
 
 function agenciesCard() {
   const list = cache.agencies || [];

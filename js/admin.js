@@ -250,6 +250,8 @@ ${typeof cardRecurringCard === 'function' ? cardRecurringCard() : ''}
 
 ${typeof agenciesCard === 'function' ? agenciesCard() : ''}
 
+${typeof filesTasksCard === 'function' ? filesTasksCard() : ''}
+
 ${typeof issueTypesCard === 'function' ? issueTypesCard() : ''}
 
 ${typeof issueRemindersCard === 'function' ? issueRemindersCard() : ''}

@@ -105,7 +105,7 @@ async function custMyTasksWidget() {
     const wrapped = async function (id) {
       const r = await orig.apply(this, arguments);
       try {
-        if (['admin', 'sales'].includes(profile.role)) {
+        if (['admin', 'sales'].includes(profile.role) && (typeof custFilesTasksOn !== 'function' || custFilesTasksOn())) {
           const modal = document.getElementById('viewModal');
           if (modal && !document.getElementById('ctSection')) {
             const div = document.createElement('div');
@@ -129,7 +129,7 @@ async function custMyTasksWidget() {
     const wrapped = async function (el) {
       const r = await orig.call(this, el);
       try {
-        if (['admin', 'sales'].includes(profile.role) && !document.getElementById('dashTasks')) {
+        if (['admin', 'sales'].includes(profile.role) && !document.getElementById('dashTasks') && (typeof custFilesTasksOn !== 'function' || custFilesTasksOn())) {
           const w = document.createElement('div'); w.id = 'dashTasks'; el.appendChild(w);
           custMyTasksWidget();
         }
