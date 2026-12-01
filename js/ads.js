@@ -119,7 +119,7 @@ openForm('מודעה חדשה', [
 { name: 'commission_pct', label: '% עמלה מיוחד (ריק = לפי הסוכן)', type: 'number' },
 { name: 'content_text', label: 'תוכן המודעה (טקסט שהלקוח שלח)', type: 'textarea' },
 { name: 'graphics_note', label: 'הנחיה לעיצוב (לגרפיקאית)', type: 'textarea', rows: 2 },
-{ type: 'html', html: '<label>קובץ המודעה מהלקוח (תמונה / PDF)</label><input type="file" id="adNewFile" accept="image/*,application/pdf" style="width:100%">' },
+{ type: 'html', html: '<label>קבצים מהלקוח (תמונה / PDF / Word — אפשר כמה ביחד)</label><input type="file" id="adNewFile" multiple accept="' + AD_FILE_ACCEPT + '" style="width:100%">' },
 { name: 'notes', label: 'הערות פנימיות', type: 'textarea', rows: 2 },
 ], prefill || {}, async (rec) => {
 const cust = cache.customers.find(c => c.id === rec.customer_id);
@@ -150,15 +150,13 @@ let data;
 try { data = await db.from('ads').insert(rec).select().single().then(r => { if (r.error) throw r.error; return r.data; }); }
 catch (e) { const r2 = { ...rec }; delete r2.content_text; delete r2.graphics_note; data = await run(db.from('ads').insert(r2).select().single()); }
 if (typeof ecSaveCatFromField === 'function') await ecSaveCatFromField('adCat', data.id, rec.customer_id, rec.price_item_id);
-// העלאת קובץ המודעה מהלקוח אם צורף
+// העלאת הקבצים מהלקוח אם צורפו (אפשר כמה ביחד — תמונה / PDF / Word)
 try {
 const _f = document.getElementById('adNewFile');
-const _file = _f && _f.files && _f.files[0];
-if (_file) {
-const _path = `staff/${data.id}/${Date.now()}_${safeKey(_file.name)}`;
-const { error: _e } = await db.storage.from('ad-files').upload(_path, _file);
-if (_e) { toast('המודעה נשמרה, אך העלאת הקובץ נכשלה: ' + _e.message, true); }
-else { await run(db.from('ad_files').insert({ ad_id: data.id, storage_path: _path, file_name: _file.name, kind: 'source', uploaded_by: profile.id })); }
+const _files = _f && _f.files ? [..._f.files] : [];
+if (_files.length) {
+const _r = await _adUploadFiles(data.id, _files, 'source');
+if (_r.failed.length) toast('המודעה נשמרה, אך העלאת ' + _r.failed.join(', ') + ' נכשלה', true);
 }
 } catch (e) { }
 await addInteraction('ad', data.id, 'המודעה נוצרה ידנית');
@@ -253,7 +251,7 @@ ${typeof proofCardBlock === 'function' ? proofCardBlock(a) : ''}
 <b style="font-size:.9rem">קבצים</b>
 <ul style="list-style:none;margin:6px 0 12px">${filesHtml}</ul>
 ${['admin', 'sales', 'graphics'].includes(profile.role) ? `
-<input type="file" id="adFileInput" class="hidden" onchange="adFileUpload(${id})">
+<input type="file" id="adFileInput" class="hidden" multiple accept="${AD_FILE_ACCEPT}" onchange="adFileUpload(${id})">
 <input type="file" id="adFileReplaceInput" class="hidden" onchange="adFileReplace(${id})">
 <button class="btn btn-sm btn-ghost" onclick="document.getElementById('adFileInput').click()">⬆ העלאת קובץ</button>
 ${a.customer_id ? `<button class="btn btn-sm btn-ghost" onclick="adFileCopyOpen(${id})">📋 קובץ מפרסום קודם</button>` : ''}` : ''}
@@ -456,17 +454,34 @@ async function adDesignFeeToggle(id, on) {
 }
 
 /* --- קבצים: העלאה ל-Storage וצפייה בקישור חתום --- */
+/* סוגי הקבצים שאפשר לבחור בהעלאה למודעה: תמונות, PDF ו-Word (כתבה מהלקוח) */
+const AD_FILE_ACCEPT = 'image/*,application/pdf,.pdf,.doc,.docx,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+/* העלאת כמה קבצים למודעה — כל קובץ ל-Storage ושורה ב-ad_files. מחזיר מה הצליח ומה נכשל */
+async function _adUploadFiles(adId, files, kind) {
+  const ok = [], failed = [];
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    const path = `staff/${adId}/${Date.now()}_${i}_${safeKey(file.name)}`;
+    const { error } = await db.storage.from('ad-files').upload(path, file);
+    if (error) { failed.push(file.name); continue; }
+    const { error: insErr } = await db.from('ad_files').insert({ ad_id: adId, storage_path: path, file_name: file.name, kind, uploaded_by: profile.id });
+    if (insErr) { await db.storage.from('ad-files').remove([path]); failed.push(file.name); continue; }
+    ok.push(file.name);
+  }
+  if (ok.length) await addInteraction('ad', adId, (ok.length > 1 ? 'הועלו קבצים: ' : 'הועלה קובץ: ') + ok.join(', '));
+  return { ok, failed };
+}
+
 async function adFileUpload(adId) {
 const input = document.getElementById('adFileInput');
-const file = input.files[0];
-if (!file) return;
-const path = `staff/${adId}/${Date.now()}_${safeKey(file.name)}`;
-const { error } = await db.storage.from('ad-files').upload(path, file);
-if (error) { toast('שגיאה בהעלאה: ' + error.message, true); return; }
+const files = input && input.files ? [...input.files] : [];
+if (!files.length) return;
 const kind = profile.role === 'graphics' ? 'design' : 'source';
-await run(db.from('ad_files').insert({ ad_id: adId, storage_path: path, file_name: file.name, kind, uploaded_by: profile.id }));
-await addInteraction('ad', adId, `הועלה קובץ: ${file.name}`);
-toast('הקובץ הועלה');
+const r = await _adUploadFiles(adId, files, kind);
+input.value = '';
+if (r.failed.length) toast('ההעלאה נכשלה: ' + r.failed.join(', '), true);
+if (r.ok.length) toast(r.ok.length > 1 ? `${r.ok.length} קבצים הועלו` : 'הקובץ הועלה');
 openAdCard(adId);
 }
 
