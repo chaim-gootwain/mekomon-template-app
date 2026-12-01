@@ -28,10 +28,15 @@ async function notifBuild() {
       .in('status', ['pending', 'invoiced', 'partial', 'overdue']).then(r => charges = r.data || []));
   }
   // גרפיקה: התור שלה (חדשות + חזרו לתיקון) — הפעמון מתריע על מה שעוד לא ראתה בתור
-  let gfxAds = [];
+  let gfxAds = [], gfxOk = [];
   if (role === 'graphics') {
     jobs.push(db.from('ads').select('id,title,proof_round,revision_note,issue_id')
       .eq('status', 'in_graphics').then(r => gfxAds = r.data || []));
+    // אישורי לקוח לפרוף ב-3 הימים האחרונים — "הלקוח אישר" / "אושר סופית"
+    const since = new Date(Date.now() - 3 * 86400000).toISOString();
+    jobs.push(db.from('ads').select('id,title,status,proof_cust_at,proof_mgmt_at')
+      .gte('proof_cust_at', since).not('status', 'in', '("cancelled","rejected")')
+      .then(r => gfxOk = r.data || []));
   }
   await Promise.all(jobs);
   if (gfxAds.length && typeof gfxSeenKey === 'function') {
@@ -39,6 +44,12 @@ async function notifBuild() {
     gfxAds.filter(a => !seen.has(gfxSeenKey(a))).forEach(a => items.push(a.revision_note
       ? { type: 'gfx', prio: 0, icon: '✎', text: 'חזרה לתיקון — ' + (a.title || 'מודעה'), sub: a.revision_note, onclick: "openPage('graphics')" }
       : { type: 'gfx', prio: 0, icon: '🎨', text: 'מודעה חדשה בתור — ' + (a.title || 'מודעה'), sub: 'לחצי לפתיחת תור הגרפיקה', onclick: "openPage('graphics')" }));
+  }
+  if (gfxOk.length) {
+    const seenOk = new Set(gfxOkSeenLoad());
+    gfxOk.filter(a => !seenOk.has(gfxOkKey(a))).forEach(a => items.push(a.status === 'proof'
+      ? { type: 'gfxok', key: gfxOkKey(a), prio: 1, icon: '👍', text: 'הלקוח אישר את הפרוף — ' + (a.title || 'מודעה'), sub: 'ממתין לאישור הנהלה', onclick: "openPage('graphics')" }
+      : { type: 'gfxok', key: gfxOkKey(a), prio: 1, icon: '✅', text: 'אושר סופית — ' + (a.title || 'מודעה'), sub: 'הלקוח וההנהלה אישרו · עובר לשיבוץ', onclick: "openPage('graphics')" }));
   }
   const leads = myLeads.filter(l => l.follow_up && l.follow_up <= T);
 
@@ -139,6 +150,14 @@ function notifToggle() {
       </div>${actions}</div>`;
   }).join('') : '<div class="notif-empty">אין התראות פתוחות 👍</div>');
   dd.classList.remove('hidden');
+  gfxOkMarkSeen(items.filter(it => it.type === 'gfxok').map(it => it.key));
+}
+/* אישורי פרוף שהגרפיקאית כבר ראתה בפעמון — נעלמים ברענון הבא (נשמר בדפדפן שלה) */
+function gfxOkKey(a) { return a.id + ':' + (a.status === 'proof' ? 'c' : 'f'); }
+function gfxOkSeenLoad() { try { return JSON.parse(localStorage.getItem('gfxOkSeen:' + profile.id) || '[]'); } catch (e) { return []; } }
+function gfxOkMarkSeen(keys) {
+  if (!keys.length) return;
+  try { const cur = gfxOkSeenLoad(); localStorage.setItem('gfxOkSeen:' + profile.id, JSON.stringify([...new Set(cur.concat(keys))].slice(-300))); } catch (e) { }
 }
 function notifClose() { const dd = document.getElementById('notifDrop'); if (dd) dd.classList.add('hidden'); }
 
