@@ -435,30 +435,73 @@ async function monthlyBillingPreviewOne(ym, cid, gk) {
   const isCenter = ecIsCenter(cid);
   const cAds = ctx.ads.filter(a => a.customer_id === cid && (!isCenter || ecCatOfAd(a) === gk) && _mbBillable(a));
   const lines = isPagesOnlyCustomer(cid) ? ipoMonthlyLines(cAds, ctx.issMap) : cAds.map(a => _mbLine(a, ctx.issMap)).filter(it => it.price > 0);
-  if (!lines.length) { toast('אין מה לחייב', true); return; }
+  // אין מודעות בכלל → אין מה להציג. יש מודעות אבל בלי מחיר → מציגים (כדי שאפשר לערוך), וההפקה חסומה
+  if (!cAds.length) { toast('אין מה לחייב', true); return; }
+  const priced = lines.length > 0;
   const total = lines.reduce((s, it) => s + it.amount * it.price, 0);
   const _supp = _mbIsDone(ctx.done, ym, cid, isCenter ? gk : '');
   const docKind = cust.order_doc_type === 'tax_invoice' ? 'tax_invoice' : 'proforma';
   _mbKind = docKind; // ברירת מחדל לסוג המסמך
+  // עריכה ישירה של מודעה מהתצוגה המקדימה (מחיר/הנחה/גודל/תיאור) — כמו בחיוב לפי גיליון.
+  // אחרי שמירה רשימת המודעות נטענת מחדש מהמסד (_mbCtx.ads), והתצוגה נפתחת עם הסכום המעודכן.
+  const _canEdit = (typeof profile !== 'undefined' && ['admin', 'sales'].includes(profile.role) && typeof adEdit === 'function');
+  const _edBtn = (adId) => _canEdit
+    ? `<button class="btn btn-sm btn-ghost" title="עריכת המודעה (מחיר, גודל, תיאור)" onclick="mbEditAd(${adId},'${ym}',${cid},'${gk}')">✎ עריכה</button>` : '';
+  const _pagesOnly = isPagesOnlyCustomer(cid);
+  let _rows;
+  if (_pagesOnly) {
+    // "עמודים בלבד": השורות בחשבונית מקובצות לפי גיליון — מציגים אותן כמו שהן,
+    // ומתחת רשימת המודעות עצמן עם כפתור עריכה לכל אחת
+    _rows = lines.map(it => `<tr><td>${esc(it.details)}</td><td>${it.price ? money(it.price) : ''}</td><td></td></tr>`).join('');
+  } else {
+    // שורה לכל מודעה (גם בלי מחיר — מעומעמת, כדי שאפשר יהיה להזין לה מחיר לפני ההפקה)
+    _rows = cAds.map(a => {
+      const it = _mbLine(a, ctx.issMap);
+      return `<tr${it.price > 0 ? '' : ' style="opacity:.6"'}><td>${esc(it.details)}</td><td>${it.price > 0 ? money(it.price) : '<span class="muted">— ללא מחיר —</span>'}</td><td style="text-align:left">${_edBtn(a.id)}</td></tr>`;
+    }).join('');
+  }
+  const _poEdit = (_pagesOnly && _canEdit) ? `<details style="margin-top:8px"><summary style="cursor:pointer;font-size:.85rem">✎ עריכת המודעות (${cAds.length})</summary>
+    <div class="table-wrap" style="margin-top:6px"><table class="data"><tbody>
+      ${cAds.map(a => { const it = _mbLine(a, ctx.issMap); return `<tr${it.price > 0 ? '' : ' style="opacity:.6"'}><td>${esc(it.details)}</td><td>${it.price > 0 ? money(it.price) : '<span class="muted">— ללא מחיר —</span>'}</td><td style="text-align:left">${_edBtn(a.id)}</td></tr>`; }).join('')}
+    </tbody></table></div></details>` : '';
   document.getElementById('viewModal').innerHTML = `
     <h3>תצוגה מקדימה — ${esc(nameOf('customers', cid))}${isCenter ? ' · ' + esc(ecCatLabel(cid, gk)) : ''}</h3>
     <p class="muted" style="font-size:.85rem">חיוב חודשי ${ym} · תאריך המסמך: ${_mbDocDate(ym)}</p>
     ${_supp ? `<div style="margin-top:6px;padding:8px 10px;border-radius:8px;background:#fff7ed;border:1px solid #fed7aa;font-size:.85rem">➕ <b>חיוב השלמה</b> — ללקוח כבר הופקה חשבונית חודשית ל-${ym}. כאן רק המודעות שנוספו אחריה ועוד לא חויבו.</div>` : ''}
     <div class="table-wrap" style="margin-top:8px"><table class="data">
-      <thead><tr><th>פירוט</th><th>מחיר</th></tr></thead><tbody>
-      ${lines.map(it => `<tr><td>${esc(it.details)}</td><td>${it.price ? money(it.price) : ''}</td></tr>`).join('')}
-    </tbody></table></div>
+      <thead><tr><th>פירוט</th><th>מחיר</th><th></th></tr></thead><tbody>
+      ${_rows}
+    </tbody></table></div>${_poEdit}
     <div class="inv-total" style="margin-top:10px;font-weight:800">סה"כ (לפני מע"מ): ${money(total)}</div>
+    ${!priced ? '<p class="muted" style="color:var(--danger,#b91c1c);font-size:.82rem;margin:6px 0 0">אין מודעה עם מחיר לחיוב — יש לערוך מודעה ולהזין מחיר לפני ההפקה.</p>' : ''}
     <div class="field" style="margin-top:12px"><label>סוג מסמך</label>
       <select onchange="_mbKind=this.value">
         <option value="proforma" ${docKind === 'proforma' ? 'selected' : ''}>חשבון עסקה</option>
         <option value="tax_invoice" ${docKind === 'tax_invoice' ? 'selected' : ''}>חשבונית מס</option>
       </select></div>
     <div class="m-actions" style="margin-top:12px">
-      <button class="btn" onclick="monthlyBillingIssueOne('${ym}',${cid},'${gk}')">הפק ושלח ←</button>
+      <button class="btn" ${priced ? '' : 'disabled style="opacity:.5;cursor:not-allowed"'} onclick="${priced ? `monthlyBillingIssueOne('${ym}',${cid},'${gk}')` : ''}">הפק ושלח ←</button>
       <button class="btn btn-ghost" onclick="monthlyBillingReview('${ym}')">→ חזרה לרשימה</button>
     </div>`;
   document.getElementById('viewBack').classList.add('open');
+}
+
+/* עריכת מודעה מתוך התצוגה המקדימה החודשית. המסך החודשי שומר את המודעות בזיכרון
+   (_mbCtx.ads) — לכן אחרי השמירה טוענים אותן מחדש, אחרת יוצג הסכום הישן */
+function mbEditAd(adId, ym, cid, gk) {
+  adEdit(adId, async function () {
+    await _mbRefreshAds(ym);
+    await monthlyBillingPreviewOne(ym, cid, gk);
+  });
+}
+async function _mbRefreshAds(ym) {
+  if (!_mbCtx || _mbCtx.ym !== ym) return;
+  const issIds = Object.keys(_mbCtx.issMap).map(Number);
+  const monthly = mbList();
+  if (!issIds.length || !monthly.length) return;
+  const ads = await run(db.from('ads').select('*').in('issue_id', issIds).in('customer_id', monthly).not('status', 'in', '("cancelled","rejected")'));
+  if (Array.isArray(ads)) _mbCtx.ads = ads;
+  _mbCtx.done = await _mbDoneSet(ym);
 }
 
 /* הפקה בפועל של חשבונית חודשית אחת */
