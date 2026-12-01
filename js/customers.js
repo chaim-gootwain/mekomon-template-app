@@ -295,7 +295,13 @@ const liveAds = ads.filter(a => !['cancelled', 'rejected'].includes(a.status));
 const adRevenue = liveAds.reduce((s, a) => s + Math.max(0, (Number(a.price) || 0) - (Number(a.discount) || 0)), 0);
 const issuesSet = new Set(liveAds.map(a => a.issue_id).filter(Boolean));
 const openCh = charges.filter(x => ['pending', 'invoiced', 'partial', 'overdue'].includes(x.status));
-const overdueAmt = charges.filter(x => x.status === 'overdue').reduce((s, x) => s + Number(x.amount || 0), 0);
+// "באיחור" = מה שעוד פתוח בחיובים שעבר מועדם: סכום החיוב פחות התשלומים שמשויכים אליו
+// (חיוב ששולם חלקית ועבר מועדו מסומן overdue), ולא יותר מיתרת החוב — תשלום שלא שויך
+// לחיוב מסוים מוריד את היתרה, אבל לא משנה את סטטוס החיובים
+const _paidByCharge = {};
+payments.forEach(p => { if (p.charge_id) _paidByCharge[p.charge_id] = (_paidByCharge[p.charge_id] || 0) + Number(p.amount || 0); });
+const overdueAmt = Math.max(0, Math.min(debt,
+  charges.filter(x => x.status === 'overdue').reduce((s, x) => s + Math.max(0, Number(x.amount || 0) - (_paidByCharge[x.id] || 0)), 0)));
 const nextIssue = (cache.issues || []).filter(i => (i.publish_date || '') >= today()).sort((a, b) => String(a.publish_date || '').localeCompare(String(b.publish_date || '')))[0];
 const bookedNext = !!(nextIssue && liveAds.some(a => a.issue_id === nextIssue.id));
 const churnGap = Number((cache.settings || {}).churn_gap_issues) || 4;
