@@ -93,7 +93,7 @@ async function custFileDelete(id, path, customerId) {
     const wrapped = async function (id) {
       const r = await orig.apply(this, arguments);
       try {
-        if (['admin', 'sales'].includes(profile.role)) {
+        if (['admin', 'sales'].includes(profile.role) && (typeof custFilesTasksOn !== 'function' || custFilesTasksOn())) {
           const modal = document.getElementById('viewModal');
           if (modal && !document.getElementById('cfSection')) {
             const div = document.createElement('div');

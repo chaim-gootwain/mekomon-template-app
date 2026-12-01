@@ -284,7 +284,7 @@ async function ieCustEdit(custId) {
 let c;
 try { c = await custLoad(custId, { required: true }); } catch (e) { }
 if (!c) { toast('לקוח לא נמצא', true); return; }
-openForm('עריכת לקוח — ' + c.name, CUSTOMER_FIELDS, c, async (rec) => {
+openForm('עריכת לקוח — ' + c.name, (typeof custFields === 'function' ? custFields() : CUSTOMER_FIELDS), c, async (rec) => {
 await run(db.from('customers').update(rec).eq('id', custId));
 try { await addInteraction('customer', custId, '✏️ עריכת פרטי לקוח (מהזנת גיליון ' + (_ieIssue ? _ieIssue.issue_number : '') + ')'); } catch (e) { }
 await refreshCache();

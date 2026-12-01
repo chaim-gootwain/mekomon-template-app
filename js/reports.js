@@ -23,7 +23,7 @@ const reports = [
 { id: 'customer', title: '🏪 היסטוריית לקוח', desc: 'כל הפרסומים, החיובים והתשלומים + הורדת גזירים', roles: ['admin', 'sales'] },
 { id: 'ledger', title: '📒 כרטסות לרו"ח', desc: 'ייצוא חודשי לאקסל — כל תנועות הלקוחות עם יתרה רצה', roles: ['admin'] },
 { id: 'weekly', title: '🗓️ דוח שבועי תפעולי', desc: 'מה נסגר, מה נכנס ומה תקוע — לשבוע שנבחר', roles: ['admin', 'sales'] },
-{ id: 'agencies', title: '🏢 עמלות סוכנויות', desc: 'מחזור חודשי פר סוכנות × אחוז העמלה — תצוגה בלבד', roles: ['admin'] },
+{ id: 'agencies', when: () => (cache.agencies || []).length > 0, title: '🏢 עמלות סוכנויות', desc: 'מחזור חודשי פר סוכנות × אחוז העמלה — תצוגה בלבד', roles: ['admin'] },
 { id: 'profit', title: '📊 רווחיות', desc: 'פר גיליון / סוכן / לקוח — מי מכניס, מה רווחי, מי שוחק', roles: ['admin'] },
 { id: 'pnlx', title: '🧮 רווח והפסד מדורג', desc: 'הכנסה מוכרת → עיצוב → רווח גולמי → דפוס/הפצה → עמלות → שכר → רווח נקי', roles: ['admin'], when: () => typeof pfOn === 'function' && pfOn() },
 ].filter(r => r.roles.includes(role) && (!r.when || r.when()));
