@@ -56,8 +56,6 @@ verify_jwt = true
 [functions.ezcount-doc]
 verify_jwt = true
 
-[functions.parse-entry]
-verify_jwt = true
 
 [functions.committee-digest]
 # קריאת cron — מאמתת בעצמה דרך CRON_SECRET, לא דרך JWT
@@ -69,6 +67,10 @@ verify_jwt = false
 
 [functions.voicenter-stats]
 verify_jwt = true
+
+[functions.proof-reminders]
+# קריאת cron — מאמתת בעצמה דרך CRON_SECRET (או מנהל מחובר), לא דרך JWT
+verify_jwt = false
 
 [functions.proof-image]
 # דף האישור הציבורי ללקוח — מאמת לפי טוקן הפרוף, לא לפי JWT
