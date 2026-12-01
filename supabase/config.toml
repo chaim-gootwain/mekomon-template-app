@@ -69,3 +69,7 @@ verify_jwt = false
 
 [functions.voicenter-stats]
 verify_jwt = true
+
+[functions.proof-image]
+# דף האישור הציבורי ללקוח — מאמת לפי טוקן הפרוף, לא לפי JWT
+verify_jwt = false
