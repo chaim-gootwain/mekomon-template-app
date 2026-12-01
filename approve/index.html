@@ -31,6 +31,10 @@ textarea { width:100%; font-family:inherit; font-size:1rem; padding:11px 12px; b
 .result { text-align:center; padding:22px; border-radius:12px; font-size:1.05rem; font-weight:700; }
 .result.ok { background:#e6f4ea; color:var(--ok); }
 .result.fix { background:#fdf1e3; color:var(--warn); }
+.design { margin:14px 0 4px; text-align:center; }
+.design img { display:block; width:100%; height:auto; border:1px solid var(--line); border-radius:10px; background:#f6f7fd; }
+.design .zoom { display:inline-block; margin-top:6px; font-size:.85rem; color:var(--brand); }
+.design .pdf { display:block; padding:14px; border:1.5px dashed var(--line); border-radius:10px; color:var(--brand-dark); font-weight:700; text-decoration:none; }
 .hidden { display:none; }
 </style>
 </head>
@@ -48,7 +52,8 @@ textarea { width:100%; font-family:inherit; font-size:1rem; padding:11px 12px; b
         עבור: <b id="pCust"></b><br>
         <span id="pIssueWrap">גיליון: <b id="pIssue"></b></span>
       </div>
-      <div class="note">📎 העיצוב נשלח אליך בהודעה (וואטסאפ / מייל). אנא בדוק אותו, ואז אשר כאן — או בקש תיקון.</div>
+      <div id="pDesign" class="design hidden"></div>
+      <div class="note" id="pNote">📎 העיצוב נשלח אליך בהודעה (וואטסאפ / מייל). אנא בדוק אותו, ואז אשר כאן — או בקש תיקון.</div>
       <button class="btn btn-ok" id="okBtn" onclick="decide('approve')">✓ מאשר את העיצוב</button>
       <div id="fixArea" class="hidden">
         <label>מה צריך לתקן?</label>
@@ -85,6 +90,27 @@ async function init(){
   if(row.issue){ document.getElementById('pIssue').textContent = row.issue; }
   else { document.getElementById('pIssueWrap').style.display='none'; }
   show('panel');
+  loadDesign();
+}
+
+/* תמונת העיצוב מהשרת (proof-image) — קישור חתום לשעה, רק לבעל הקישור האישי */
+async function loadDesign(){
+  try {
+    const { data } = await db.functions.invoke('proof-image', { body: { t: token } });
+    if(!data || !data.ok || !/^https:\/\//.test(data.url || '')) return;
+    const box = document.getElementById('pDesign'), u = data.url;
+    if(data.kind === 'image'){
+      const img = document.createElement('img'); img.alt = 'העיצוב לאישור'; img.src = u;
+      const a = document.createElement('a'); a.href = u; a.target = '_blank'; a.rel = 'noopener'; a.className = 'zoom'; a.textContent = '🔍 פתיחה בגודל מלא';
+      box.append(img, a);
+    } else {
+      const a = document.createElement('a'); a.href = u; a.target = '_blank'; a.rel = 'noopener'; a.className = 'pdf';
+      a.textContent = data.kind === 'pdf' ? '📄 לצפייה בעיצוב (PDF)' : '📎 לצפייה בעיצוב';
+      box.append(a);
+    }
+    box.classList.remove('hidden');
+    document.getElementById('pNote').textContent = 'בדוק/י את העיצוב, ואז אשר/י כאן — או בקש/י תיקון.';
+  } catch(e) { /* בלי תמונה — נשארת ההודעה הקודמת */ }
 }
 
 async function decide(kind, note){
