@@ -78,7 +78,7 @@ Deno.serve(async (req) => {
     if (!/^https:\/\//.test(base)) return json({ ok: false, error: 'חסר app_base_url — יש להיכנס פעם אחת כמנהל' });
 
     const { data: ads, error: aErr } = await svc.from('ads')
-      .select('id,title,customer_id,issue_id,proof_token,proof_round,proof_ready_at,updated_at,proof_reminders_sent,proof_last_reminder_at')
+      .select('id,title,customer_id,issue_id,proof_token,proof_round,proof_ready_at,created_at,proof_reminders_sent,proof_last_reminder_at')
       .eq('status', 'proof').is('proof_cust_at', null);
     if (aErr) return json({ ok: false, error: aErr.message }, 500);
     if (!ads?.length) return json({ ok: true, due: 0 });
@@ -95,7 +95,8 @@ Deno.serve(async (req) => {
     const now = Date.now(), due = [];
     for (const a of ads) {
       const sentN = Number(a.proof_reminders_sent) || 0;
-      const readyAt = Date.parse(a.proof_ready_at || a.updated_at) || now;
+      // לפרוף שנשלח לפני המיגרציה אין proof_ready_at — נופלים לתאריך יצירת המודעה (ל-ads אין updated_at)
+      const readyAt = Date.parse(a.proof_ready_at || a.created_at) || now;
       const lastAt = a.proof_last_reminder_at ? Date.parse(a.proof_last_reminder_at) : 0;
       const dl = issM[a.issue_id]?.ads_deadline ? Date.parse(issM[a.issue_id].ads_deadline) : NaN;
       const nearDl = Number.isFinite(dl) && dl > now && dl - now <= 24 * H;

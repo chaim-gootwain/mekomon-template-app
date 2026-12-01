@@ -647,6 +647,12 @@ async function fpBuildPrintPdf(proof) {
     if (proof) bytes = await _pibProofPdf(PDFLib, fontkit, bytes, trim, media, step);
     const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
     const name = proof ? `גיליון-${issue.issue_number}-לאישור.pdf` : `גיליון-${issue.issue_number}.pdf`;
+    // עדכון במייל למנהל: PDF לאישור מצורף (קובץ קל, עד 8MB); PDF לדפוס — הודעה בלבד (כבד מדי למייל)
+    if (typeof gfxActivityMail === 'function') gfxActivityMail(proof ? 'הופק PDF לאישור' : 'הורכב PDF לדפוס', {
+      issueId: issue.id,
+      lines: [pages + ' עמודים · ' + (bytes.length / 1048576).toFixed(1) + 'MB', warn.length ? '⚠️ ' + warn.length + ' אזהרות בהרכבה' : '', proof ? (bytes.length <= 8 * 1048576 ? 'הקובץ מצורף למייל.' : 'הקובץ גדול מדי לצירוף.') : ''],
+      attach: proof ? { filename: name, bytes, contentType: 'application/pdf' } : null,
+    });
     modal.innerHTML = `<h3>${proof ? '📝 PDF לאישור' : '📄 PDF לדפוס'} — גיליון ${esc(issue.issue_number)}</h3>
 <p>${pages} עמודים · ${(bytes.length / 1048576).toFixed(1)}MB. ${proof ? 'גרסה קלה לאישור ראשוני — <b>לא לדפוס</b>.' : 'כדאי לעבור על הקובץ לפני השליחה לדפוס.'}</p>
 ${_pibWarnHtml(warn)}
@@ -876,6 +882,7 @@ function fpEditorialUpload() {
     const { error } = await db.storage.from('issues-archive').upload(_pibEditorialPath(_fpIssue.id), file, { upsert: true, contentType: 'application/pdf', cacheControl: '0' });
     if (error) { toast('העלאה נכשלה: ' + error.message, true); return; }
     toast('✓ עמודי הכתבות נשמרו לגיליון');
+    if (typeof gfxActivityMail === 'function') gfxActivityMail('הועלו עמודי כתבות', { issueId: _fpIssue.id, lines: ['שם הקובץ: ' + file.name] });
     fpEditorialShow(new Uint8Array(await file.arrayBuffer())); // מציגים מהקובץ שנבחר — בלי קריאה חוזרת מהשרת
   };
   inp.click();

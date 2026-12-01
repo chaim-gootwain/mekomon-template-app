@@ -25,7 +25,7 @@ async function notifBuild() {
     jobs.push(db.from('leads').select('id,name,phone,status,follow_up,agent_id,created_at')
       .not('status', 'in', '("won","lost")').then(r => myLeads = (r.data || []).filter(l => (role === 'sales' && mine != null) ? l.agent_id === mine : true)));
     // פרוף שממתין ללקוח יותר מיום — לסוכן (המודעות שלו) ולמנהל (הכל)
-    jobs.push(db.from('ads').select('id,title,customer_id,agent_id,proof_ready_at,updated_at,proof_reminders_sent')
+    jobs.push(db.from('ads').select('id,title,customer_id,agent_id,proof_ready_at,created_at,proof_reminders_sent')
       .eq('status', 'proof').is('proof_cust_at', null)
       .then(r => { if (!r.error) proofWait = (r.data || []).filter(a => (role === 'sales' && mine != null) ? a.agent_id === mine : true); }));
     jobs.push(db.from('charges').select('id,customer_id,amount,status,due_date')
@@ -53,7 +53,7 @@ async function notifBuild() {
   gfxOk.forEach(a => items.push({ type: 'gfxok', prio: 1, icon: '👍', text: 'הלקוח אישר את הפרוף — ' + (a.title || 'מודעה'),
     sub: a.status === 'proof' ? 'ממתין לאישור הנהלה' : 'אושר סופית · ממתין לשיבוץ', onclick: "openPage('graphics')" }));
   proofWait.forEach(a => {
-    const t = Date.parse(a.proof_ready_at || a.updated_at) || 0;
+    const t = Date.parse(a.proof_ready_at || a.created_at) || 0;
     const hrs = Math.floor((Date.now() - t) / 3600000);
     if (!t || hrs < 24) return;
     const n = Number(a.proof_reminders_sent) || 0;
