@@ -161,11 +161,31 @@ async function issueInvoiceReceipt(svc: any, p: { customer_id: number; amountPre
   return success ? { ok: true, document: ins || row, mode } : { ok: false, error: String(row.error) };
 }
 
+// ---------------------------------------------------------------- התראה למנהל
+// חיוב שנכשל (או שצריך בדיקה ידנית) → אירוע payment_failed למנוע ההתראות (alerts-engine):
+// פעמון + מייל לפי כלל "תשלום שנכשל" בהגדרות. כתיבה ישירה ל-alert_events (service role) —
+// alerts_publish_event דורש משתמש מחובר. לא חוסם: כשל בהתראה לא משנה את תוצאת החיוב.
+async function alertFailed(svc: any, rc: any, run: any, amount: number, reason: string) {
+  try {
+    const { data: c } = await svc.from("customers").select("name").eq("id", rc.customer_id).maybeSingle();
+    await svc.from("alert_events").insert({
+      event_type: "payment_failed",
+      payload: {
+        customer_id: rc.customer_id, customer_name: c?.name || ("לקוח #" + rc.customer_id),
+        amount, ym: run.ym, attempt: run.attempts || 1, max_attempts: MAX_ATTEMPTS,
+        reason: String(reason || "").slice(0, 200), kind: "card_recurring", run_id: run.id,
+      },
+      source: "card_recurring",
+    });
+  } catch (e) { console.error("alert", e); }
+}
+
 // ---------------------------------------------------------------- חיוב אחד
 async function chargeOne(svc: any, rc: any, run: any, vatRate: number, createdBy: string | null) {
   const fail = async (msg: string) => {
     await svc.from("recurring_card_runs").update({ status: "failed", error: msg.slice(0, 500), updated_at: new Date().toISOString() }).eq("id", run.id);
     await logNote(svc, rc.customer_id, `⚠️ חיוב חודשי באשראי ${run.ym} נכשל: ${msg.slice(0, 200)}`);
+    await alertFailed(svc, rc, run, r2(r2(rc.amount) * (1 + vatRate / 100)), msg);
     return { id: run.id, customer_id: rc.customer_id, ok: false, error: msg };
   };
   const { data: tok } = await svc.from("card_tokens").select("*").eq("customer_id", rc.customer_id).eq("active", true).order("id", { ascending: false }).limit(1);
@@ -188,6 +208,7 @@ async function chargeOne(svc: any, rc: any, run: any, vatRate: number, createdBy
   catch (e) {
     // לא ידוע אם חויב — משאירים processing לבדיקה ידנית (לא מנסים שוב לבד)
     await svc.from("recurring_card_runs").update({ error: "תקשורת עם קארדקום נכשלה — לבדוק בממשק קארדקום אם חויב: " + String(e).slice(0, 200), updated_at: new Date().toISOString() }).eq("id", run.id);
+    await alertFailed(svc, rc, run, total, "התקשורת עם קארדקום נכשלה — לא ידוע אם חויב. לבדוק בממשק קארדקום");
     return { id: run.id, customer_id: rc.customer_id, ok: false, error: "network — needs manual check" };
   }
   if (res?.ResponseCode !== 0) return fail(ccErr(res));
