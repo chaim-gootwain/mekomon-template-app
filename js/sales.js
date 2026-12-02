@@ -14,6 +14,10 @@ const VAT_PCT = 18; // מע"מ בישראל — לעדכון כאן אם ישת�
 
 let _contracts = [];
 
+let _ctUsed = {};
+let _ctFilter = 'active';
+let _ctView = (() => { try { return localStorage.getItem('contracts_view') || 'cards'; } catch (e) { return 'cards'; } })();
+
 Pages.contracts = {
 render: async (el) => {
 // runAll — מעל 1000 שורות חוזים/מודעות המונים נחתכו ומדדי ניצול שיקרו
@@ -21,53 +25,187 @@ _contracts = await runAll((f, t) => db.from('contracts').select('*').order('crea
 
 // חישוב ניצול לכל החוזים בשאילתה אחת — פשוט וקריא
 const ads = await runAll((f, t) => db.from('ads').select('contract_id,status').not('contract_id', 'is', null).order('id').range(f, t));
-const usedMap = {};
+_ctUsed = {};
 ads.forEach(a => {
 if (!['cancelled', 'rejected'].includes(a.status))
-usedMap[a.contract_id] = (usedMap[a.contract_id] || 0) + 1;
+_ctUsed[a.contract_id] = (_ctUsed[a.contract_id] || 0) + 1;
 });
+_ctInjectCss();
 
-el.innerHTML = `
-<div class="page-head">
-<h2>חוזים וחבילות</h2>
-<button class="btn" onclick="contractAdd()">+ חוזה חדש</button>
+// מדדים עליונים — על החוזים הפעילים
+const act = _contracts.filter(c => c.active);
+const left = c => Math.max(0, (Number(c.total_inserts) || 0) - (_ctUsed[c.id] || 0));
+const kpiValue = act.reduce((s, c) => s + (Number(c.total_price) || 0), 0);
+const kpiLeft = act.reduce((s, c) => s + left(c), 0);
+const kpiEnding = act.filter(_ctEnding).length;
+const kpi = (icon, label, val, sub, filter, tone) => `
+  <button class="ct-kpi${tone ? ' ' + tone : ''}" ${filter ? `onclick="contractsFilter('${filter}')"` : 'disabled'}>
+    <span class="ct-kpi-ic">${icon}</span>
+    <span class="ct-kpi-tx"><span class="ct-kpi-v">${val}</span><span class="ct-kpi-l">${label}</span>${sub ? `<span class="ct-kpi-s">${sub}</span>` : ''}</span>
+  </button>`;
+
+el.innerHTML = `<div class="ct-page">
+<div class="page-head ct-head">
+  <div><h2>חוזים וחבילות</h2><div class="muted" style="font-size:.85rem">מעקב ניצול, חידושים והפקת חשבוניות</div></div>
+  <button class="btn" onclick="contractAdd()">＋ חוזה חדש</button>
 </div>
-<div id="contractAlerts"></div>
-<div class="card" id="contractsTable"></div>`;
-
-// התראות: חוזים שנותר בהם פרסום אחרון (או פחות)
-const ending = _contracts.filter(c => c.active && (c.total_inserts - (usedMap[c.id] || 0)) <= 1);
-if (ending.length) {
-document.getElementById('contractAlerts').innerHTML = `
-<div class="card card-pad" style="border-right:4px solid var(--accent);margin-bottom:16px">
-<b style="color:var(--accent)">⚠ חוזים לקראת סיום — הזדמנות לחידוש:</b>
-<ul class="dash-list" style="margin-top:6px">
-${ending.map(c => `<li><span>${esc(nameOf('customers', c.customer_id))} — נותרו ${c.total_inserts - (usedMap[c.id] || 0)} פרסומים</span>
-<span class="muted">${esc(nameOf('agents', c.agent_id))}</span></li>`).join('')}
-</ul></div>`;
-}
-
-renderTable(document.getElementById('contractsTable'), _contracts, [
-{ h: 'לקוח', f: r => `<b>${esc(nameOf('customers', r.customer_id))}</b>` },
-{ h: 'חבילה', f: r => esc(nameOf('priceList', r.price_item_id)) + ' × ' + r.total_inserts },
-{ h: 'נוצל', f: r => {
-const used = usedMap[r.id] || 0, left = r.total_inserts - used;
-const pct = Math.min(100, Math.round(used / r.total_inserts * 100));
-return `<div style="min-width:110px">${used}/${r.total_inserts}
-${left <= 1 && r.active ? '<span class="pill red">אחרון!</span>' : ''}
-<div class="progress" style="margin-top:4px"><div style="width:${pct}%"></div></div></div>`;
-} },
-{ h: 'מחיר כולל', f: r => money(r.total_price) },
-{ h: 'למודעה', f: r => money(Math.round(r.total_price / r.total_inserts * 100) / 100) },
-{ h: 'סוכן', f: r => esc(nameOf('agents', r.agent_id)) },
-{ h: 'מצב', f: r => r.active
-? (r.skip_next ? '<span class="pill amber">מדלג שבוע</span>' : '<span class="pill green">פעיל</span>')
-: '<span class="pill">הסתיים</span>' },
-{ h: 'חשבונית', f: r => (typeof invoicesOn === 'function' && invoicesOn() && ['admin', 'sales'].includes(profile.role))
-? `<button class="btn btn-sm" onclick="event.stopPropagation(); contractInvoice(${r.id})" title="הפק חשבונית על החבילה">🧾 הפק</button>` : '' },
-], { onRow: r => contractEdit(r.id), empty: 'אין חוזים — צור חבילה ראשונה' });
+<div class="ct-kpis">
+  ${kpi('📄', 'חוזים פעילים', act.length, _contracts.length - act.length ? (_contracts.length - act.length) + ' הסתיימו' : '', 'active')}
+  ${kpi('💰', 'שווי החוזים הפעילים', money(kpiValue), 'לפני מע"מ', '')}
+  ${kpi('🗞️', 'פרסומים שנותרו', kpiLeft, 'בכל החוזים הפעילים', '')}
+  ${kpi('⏳', 'לקראת סיום', kpiEnding, kpiEnding ? 'הזדמנות לחידוש' : 'אין כרגע', 'ending', kpiEnding ? 'warn' : '')}
+</div>
+<div class="ct-bar">
+  <input id="ctSearch" class="ct-search" placeholder="🔎 חיפוש לקוח / חבילה / סוכן..." oninput="contractsDraw()">
+  <div class="ct-seg" id="ctSeg"></div>
+  <div class="ct-seg ct-view">
+    <button class="${_ctView === 'cards' ? 'on' : ''}" onclick="contractsView('cards')" title="כרטיסים">▦</button>
+    <button class="${_ctView === 'table' ? 'on' : ''}" onclick="contractsView('table')" title="טבלה">☰</button>
+  </div>
+</div>
+<div id="contractsTable"></div></div>`;
+contractsDraw();
 }
 };
+
+/* חוזה פעיל שנותר בו פרסום אחרון (או פחות) */
+function _ctEnding(c) { return c.active && ((Number(c.total_inserts) || 0) - (_ctUsed[c.id] || 0)) <= 1; }
+
+function contractsFilter(f) { _ctFilter = f; contractsDraw(); }
+function contractsView(v) {
+  _ctView = v;
+  try { localStorage.setItem('contracts_view', v); } catch (e) { }
+  document.querySelectorAll('.ct-view button').forEach((b, i) => b.classList.toggle('on', (i === 0) === (v === 'cards')));
+  contractsDraw();
+}
+
+function contractsDraw() {
+  const box = document.getElementById('contractsTable'); if (!box) return;
+  const q = (document.getElementById('ctSearch')?.value || '').trim().toLowerCase();
+  const segs = [['active', 'פעילים', c => c.active], ['ending', 'לקראת סיום', _ctEnding], ['done', 'הסתיימו', c => !c.active], ['all', 'הכל', () => true]];
+  const seg = document.getElementById('ctSeg');
+  if (seg) seg.innerHTML = segs.map(([k, t, fn]) => `<button class="${_ctFilter === k ? 'on' : ''}" onclick="contractsFilter('${k}')">${t} <span>${_contracts.filter(fn).length}</span></button>`).join('');
+  const fn = (segs.find(x => x[0] === _ctFilter) || segs[3])[2];
+  const rows = _contracts.filter(fn).filter(c => !q || [nameOf('customers', c.customer_id), nameOf('priceList', c.price_item_id), nameOf('agents', c.agent_id), c.notes]
+    .some(v => String(v || '').toLowerCase().includes(q)));
+  const canInv = typeof invoicesOn === 'function' && invoicesOn() && ['admin', 'sales'].includes(profile.role);
+  const invBtn = r => canInv ? `<button class="btn btn-sm btn-ghost" onclick="event.stopPropagation(); contractInvoice(${r.id})" title="הפק חשבונית על החבילה">🧾 חשבונית</button>` : '';
+  const status = r => r.active
+    ? (_ctEnding(r) ? '<span class="pill red">אחרון!</span>' : r.skip_next ? '<span class="pill amber">מדלג שבוע</span>' : '<span class="pill green">פעיל</span>')
+    : '<span class="pill">הסתיים</span>';
+  const usage = r => {
+    const total = Number(r.total_inserts) || 0, used = _ctUsed[r.id] || 0;
+    return { total, used, left: Math.max(0, total - used), pct: total ? Math.min(100, Math.round(used / total * 100)) : 0 };
+  };
+  const perAd = r => money(Math.round((Number(r.total_price) || 0) / ((Number(r.total_inserts) || 1)) * 100) / 100);
+  const empty = _contracts.length ? 'אין חוזים שמתאימים לסינון' : 'אין חוזים — צור חבילה ראשונה';
+
+  if (_ctView === 'table') {
+    box.className = 'card';
+    renderTable(box, rows, [
+      { h: 'לקוח', f: r => `<b>${esc(nameOf('customers', r.customer_id))}</b>` },
+      { h: 'חבילה', f: r => esc(nameOf('priceList', r.price_item_id)) + ' × ' + r.total_inserts },
+      { h: 'נוצל', f: r => { const u = usage(r); return `<div style="min-width:110px">${u.used}/${u.total}<div class="progress" style="margin-top:4px"><div style="width:${u.pct}%"></div></div></div>`; } },
+      { h: 'מחיר כולל', f: r => money(r.total_price) },
+      { h: 'למודעה', f: perAd },
+      { h: 'סוכן', f: r => esc(nameOf('agents', r.agent_id)) },
+      { h: 'מצב', f: status },
+      { h: '', f: invBtn },
+    ], { onRow: r => contractEdit(r.id), empty });
+    return;
+  }
+
+  box.className = '';
+  if (!rows.length) { box.innerHTML = `<div class="card"><div class="empty">${empty}</div></div>`; return; }
+  box.innerHTML = `<div class="ct-grid">${rows.map(r => {
+    const u = usage(r);
+    const tone = !r.active ? 'done' : _ctEnding(r) ? 'ending' : '';
+    return `<div class="ct-card ${tone}" onclick="contractEdit(${r.id})" role="button" tabindex="0" onkeydown="if(event.key==='Enter')contractEdit(${r.id})">
+      <div class="ct-card-top">
+        <div class="ct-name">${esc(nameOf('customers', r.customer_id))}</div>
+        ${status(r)}
+      </div>
+      <div class="ct-pkg">${esc(nameOf('priceList', r.price_item_id) || 'חבילה')} · ${u.total} פרסומים</div>
+      <div class="ct-use">
+        <div class="ct-use-n"><b>${u.used}</b><span>מתוך ${u.total} נוצלו</span></div>
+        <div class="ct-use-l">${r.active ? (u.left ? 'נותרו ' + u.left : 'נוצל במלואו') : ''}</div>
+      </div>
+      <div class="ct-prog"><div style="width:${u.pct}%"></div></div>
+      <div class="ct-meta">
+        <div><span>מחיר כולל</span><b>${money(r.total_price)}</b></div>
+        <div><span>למודעה</span><b>${perAd(r)}</b></div>
+        <div><span>סוכן</span><b>${esc(nameOf('agents', r.agent_id) || '—')}</b></div>
+      </div>
+      <div class="ct-foot">
+        <span class="muted">${r.start_date ? 'מ-' + esc(heDate(r.start_date)) : ''}</span>
+        ${invBtn(r)}
+      </div>
+    </div>`;
+  }).join('')}</div>`;
+}
+
+function _ctInjectCss() {
+  if (document.getElementById('ctCss')) return;
+  // גופן רך ונוח לקריאה לדף החוזים (Assistant — תומך עברית); נפילה ל-Heebo אם לא נטען
+  if (!document.getElementById('ctFont')) {
+    const lk = document.createElement('link');
+    lk.id = 'ctFont'; lk.rel = 'stylesheet';
+    lk.href = 'https://fonts.googleapis.com/css2?family=Assistant:wght@400;500;600;700;800&display=swap';
+    document.head.appendChild(lk);
+  }
+  const st = document.createElement('style');
+  st.id = 'ctCss';
+  st.textContent = `
+.ct-page,.ct-page button,.ct-page input,.ct-page .pill,.ct-page table{font-family:'Assistant','Heebo','Segoe UI','Arial Hebrew',Arial,sans-serif}
+.ct-page h2{font-weight:700;letter-spacing:-.01em}
+.ct-head h2{margin:0}
+.ct-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:16px}
+.ct-kpi{display:flex;align-items:center;gap:12px;text-align:right;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;box-shadow:var(--shadow-sm,0 1px 4px rgba(0,0,0,.06));font:inherit;color:inherit;cursor:pointer;transition:transform .15s ease,box-shadow .15s ease}
+.ct-kpi:disabled{cursor:default}
+.ct-kpi:not(:disabled):hover{transform:translateY(-2px);box-shadow:var(--shadow-md,0 4px 16px rgba(0,0,0,.1))}
+.ct-kpi-ic{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;font-size:1.25rem;background:var(--brand-light);flex-shrink:0}
+.ct-kpi-tx{display:flex;flex-direction:column;min-width:0}
+.ct-kpi-v{font-size:1.35rem;font-weight:800;color:var(--brand-dark);line-height:1.15}
+.ct-kpi-l{font-size:.82rem;color:var(--ink);font-weight:600}
+.ct-kpi-s{font-size:.74rem;color:var(--muted)}
+.ct-kpi.warn{border-color:#fcd9b6;background:linear-gradient(0deg,#fff7ed,var(--card))}
+.ct-kpi.warn .ct-kpi-ic{background:#ffedd5}
+.ct-kpi.warn .ct-kpi-v{color:var(--warn)}
+.ct-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px}
+.ct-search{flex:1 1 220px;min-width:0;border:1px solid var(--line);border-radius:999px;padding:9px 16px;background:var(--card);font:inherit}
+.ct-search:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 3px var(--brand-light)}
+.ct-seg{display:inline-flex;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:3px;gap:2px;flex-wrap:wrap}
+.ct-seg button{border:0;background:transparent;font:inherit;font-size:.85rem;padding:6px 12px;border-radius:999px;cursor:pointer;color:var(--muted)}
+.ct-seg button span{font-size:.75rem;opacity:.75;margin-right:3px}
+.ct-seg button.on{background:var(--brand);color:#fff}
+.ct-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px}
+.ct-card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;box-shadow:var(--shadow-sm,0 1px 4px rgba(0,0,0,.06));cursor:pointer;display:flex;flex-direction:column;gap:10px;position:relative;overflow:hidden;transition:transform .15s ease,box-shadow .15s ease,border-color .15s ease}
+.ct-card::before{content:"";position:absolute;inset-inline-start:0;top:0;bottom:0;width:4px;background:var(--brand)}
+.ct-card:hover,.ct-card:focus-visible{transform:translateY(-2px);box-shadow:var(--shadow-md,0 4px 16px rgba(0,0,0,.1));border-color:var(--brand);outline:none}
+.ct-card.ending::before{background:var(--accent)}
+.ct-card.ending{background:linear-gradient(180deg,#fff7f5,var(--card) 55%)}
+.ct-card.done{opacity:.72}
+.ct-card.done::before{background:var(--line)}
+.ct-card-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.ct-name{font-weight:800;font-size:1.05rem;color:var(--ink);line-height:1.3}
+.ct-pkg{font-size:.85rem;color:var(--muted);margin-top:-6px}
+.ct-use{display:flex;justify-content:space-between;align-items:baseline}
+.ct-use-n b{font-size:1.6rem;color:var(--brand-dark);line-height:1}
+.ct-use-n span{color:var(--muted);font-size:.85rem;margin-right:6px}
+.ct-use-l{font-size:.82rem;font-weight:600;color:var(--ink)}
+.ct-card.ending .ct-use-l{color:var(--accent)}
+.ct-prog{height:8px;border-radius:99px;background:var(--brand-light);overflow:hidden}
+.ct-prog>div{height:100%;border-radius:99px;background:linear-gradient(90deg,var(--brand),var(--brand-dark))}
+.ct-card.ending .ct-prog>div{background:var(--accent)}
+.ct-meta{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;border-top:1px dashed var(--line);padding-top:10px}
+.ct-meta div{display:flex;flex-direction:column;min-width:0}
+.ct-meta span{font-size:.72rem;color:var(--muted)}
+.ct-meta b{font-size:.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ct-foot{display:flex;justify-content:space-between;align-items:center;font-size:.8rem;min-height:28px}
+@media (max-width:600px){.ct-kpis{grid-template-columns:1fr 1fr}.ct-kpi{padding:12px}.ct-kpi-ic{display:none}.ct-grid{grid-template-columns:1fr}}
+`;
+  document.head.appendChild(st);
+}
 
 const CONTRACT_FIELDS = [
 { name: 'customer_id', label: 'לקוח', type: 'customer', required: true },
