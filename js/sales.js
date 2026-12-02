@@ -44,7 +44,7 @@ const kpi = (icon, label, val, sub, filter, tone) => `
     <span class="ct-kpi-tx"><span class="ct-kpi-v">${val}</span><span class="ct-kpi-l">${label}</span>${sub ? `<span class="ct-kpi-s">${sub}</span>` : ''}</span>
   </button>`;
 
-el.innerHTML = `
+el.innerHTML = `<div class="ct-page">
 <div class="page-head ct-head">
   <div><h2>חוזים וחבילות</h2><div class="muted" style="font-size:.85rem">מעקב ניצול, חידושים והפקת חשבוניות</div></div>
   <button class="btn" onclick="contractAdd()">＋ חוזה חדש</button>
@@ -63,7 +63,7 @@ el.innerHTML = `
     <button class="${_ctView === 'table' ? 'on' : ''}" onclick="contractsView('table')" title="טבלה">☰</button>
   </div>
 </div>
-<div id="contractsTable"></div>`;
+<div id="contractsTable"></div></div>`;
 contractsDraw();
 }
 };
@@ -146,9 +146,18 @@ function contractsDraw() {
 
 function _ctInjectCss() {
   if (document.getElementById('ctCss')) return;
+  // גופן חם ועגלגל לדף החוזים (Rubik — תומך עברית); נפילה ל-Heebo אם לא נטען
+  if (!document.getElementById('ctFont')) {
+    const lk = document.createElement('link');
+    lk.id = 'ctFont'; lk.rel = 'stylesheet';
+    lk.href = 'https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700;800&display=swap';
+    document.head.appendChild(lk);
+  }
   const st = document.createElement('style');
   st.id = 'ctCss';
   st.textContent = `
+.ct-page,.ct-page button,.ct-page input,.ct-page .pill,.ct-page table{font-family:'Rubik','Heebo','Segoe UI','Arial Hebrew',Arial,sans-serif}
+.ct-page h2{font-weight:700;letter-spacing:-.01em}
 .ct-head h2{margin:0}
 .ct-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:16px}
 .ct-kpi{display:flex;align-items:center;gap:12px;text-align:right;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;box-shadow:var(--shadow-sm,0 1px 4px rgba(0,0,0,.06));font:inherit;color:inherit;cursor:pointer;transition:transform .15s ease,box-shadow .15s ease}
