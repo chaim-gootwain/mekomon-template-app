@@ -277,6 +277,8 @@ let c = _customers.find(x => x.id === id);
 if (!c) c = await custLoad(id, { required: true });
 const canWrite = ['admin', 'sales'].includes(profile.role);
 const canMoney = ['admin', 'sales'].includes(profile.role);
+// מודעות שלא שויכו לחבילה פעילה באותו גודל — משויכות לבד לפני שהמונה מחושב
+if (canMoney && typeof pkgAutoLink === 'function') { try { const _n = await pkgAutoLink([id]); if (_n) toast(`🔗 ${_n} מודעות שויכו אוטומטית לחבילה`); } catch (e) { } }
 
 // כל הנתונים הקשורים נטענים במקביל
 const [ads, contracts, charges, payments, notes, _portalToken] = await Promise.all([
@@ -466,6 +468,14 @@ if (cel) {
 const _used = (count || 0) + (Number(ct.used_offset) || 0), _tot = ct.total_inserts || 0;
 const _done = _tot && _used >= _tot;
 cel.innerHTML = `${_used} מתוך ${_tot}` + (_done ? ` <span class="pill red" style="cursor:pointer" title="העסקה נוצלה — לחדש" onclick="if(window.contractEdit)contractEdit(${ct.id})">⚠ לחדש</span>` : (_tot && _used === _tot - 1 ? ' <span class="pill amber">נשאר 1</span>' : ''));
+// מודעות של הלקוח שלא שויכו לשום חבילה (למשל הוזנו לפני שהחבילה נוצרה) — הצעה לשייך
+if (ct.active && !_done && typeof pkgLinkExistingOpen === 'function' && ['admin', 'sales'].includes(profile.role)) {
+  try {
+    const { count: _un } = await db.from('ads').select('id', { count: 'exact', head: true })
+      .eq('customer_id', ct.customer_id).is('contract_id', null).not('status', 'in', '("cancelled","rejected")');
+    if (_un) cel.innerHTML += `<div><button class="btn btn-sm btn-ghost" style="margin-top:4px;font-size:.78rem" onclick="pkgLinkExistingOpen(${ct.id})" title="מודעות של הלקוח שלא שויכו לחבילה — לא נספרות בניצול">🔗 ${_un} מודעות לא משויכות — שייך</button></div>`;
+  } catch (e) { }
+}
 }
 }
 }

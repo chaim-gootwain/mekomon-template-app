@@ -82,7 +82,12 @@ async function applyInvoiceToLedger(body, doc) {
     const _iDate = body.doc_date || today(); // תאריך המסמך → תאריך החיוב בספר החוב
     const _pDate = body.pay_date || body.doc_date || today(); // תאריך התשלום בספר החוב
     const total = _icDocTotal(doc, body);
-    if (!(total > 0)) return;
+    if (!(total > 0)) {
+      // מסמך חיוב בלי סכום — לא מדלגים בשקט: הקורא מציג "שגיאה בסנכרון ספר החוב",
+      // והמסמך מסומן בכרטיס הלקוח "⚠ לא נרשם בחוב"
+      if (IC_ORDER_KINDS.includes(kind)) throw new Error('לא נמצא סכום למסמך ' + ((doc && doc.doc_number) || '') + ' — החוב לא נרשם');
+      return;
+    }
     // חשבון עסקה / חשבונית מס נשמרים ב-EZcount ללא total (רק מסמכי תשלום) — משלימים כדי שהסכום יופיע בכרטיס
     try { if (doc && doc.id && (doc.total == null) && !IC_CREDIT_KINDS.includes(kind)) { await db.from('documents').update({ total: total }).eq('id', doc.id); } } catch (e) { }
     const ref = _icRef(doc, body);
@@ -161,6 +166,14 @@ async function applyInvoiceToLedger(body, doc) {
       // חיובי "מודעה: …" פתוחים של המודעות שבמסמך (נוצרו בפרסום, לפני ההפקה) —
       // החשבונית מחליפה אותם; בלי זה המודעה נספרת פעמיים בחוב. רק חיוב בלי תשלומים.
       const _adIds = (body.ad_ids || []).map(Number).filter(n => n > 0);
+      // חשבונית על חבילה שלמה (contract_ref): החשבונית כוללת את כל הפרסומים —
+      // גם חיובי המודעות שכבר פורסמו במסגרת החבילה נכנסים אליה (במקום להישאר חוב נפרד)
+      if (body.contract_ref) {
+        try {
+          const _cAds = (await db.from('ads').select('id').eq('contract_id', Number(body.contract_ref))).data || [];
+          _cAds.forEach(a => { if (!_adIds.includes(a.id)) _adIds.push(a.id); });
+        } catch (e) { console.error('contract-ads', e); }
+      }
       if (_adIds.length) {
         try {
           // גם 'overdue': חיוב מודעה שעבר מועדו (billing.js מסמן) — אחרת נשאר כפול (לרנר נחמה, 22.11.2026)

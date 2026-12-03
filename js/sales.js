@@ -20,6 +20,13 @@ let _ctView = (() => { try { return localStorage.getItem('contracts_view') || 'c
 
 Pages.contracts = {
 render: async (el) => {
+// שיוך אוטומטי של מודעות לא משויכות לחבילות הפעילות (אותו לקוח, אותו גודל) — לפני חישוב הניצול
+if (typeof pkgAutoLink === 'function') {
+  try {
+    const _act = (await db.from('contracts').select('customer_id').eq('active', true)).data || [];
+    if (_act.length) await pkgAutoLink(_act.map(r => r.customer_id));
+  } catch (e) { }
+}
 // runAll — מעל 1000 שורות חוזים/מודעות המונים נחתכו ומדדי ניצול שיקרו
 _contracts = await runAll((f, t) => db.from('contracts').select('*').order('created_at', { ascending: false }).order('id').range(f, t));
 
@@ -222,6 +229,8 @@ const cust = cache.customers.find(c => c.id === rec.customer_id);
 if (cust) rec.agent_id = cust.agent_id;
 }
 await run(db.from('contracts').insert(rec));
+// מודעות קיימות של הלקוח באותו גודל — נספרות מיד בחבילה החדשה
+if (typeof pkgAutoLink === 'function') { const _n = await pkgAutoLink([rec.customer_id]); if (_n) toast(`🔗 ${_n} מודעות קיימות שויכו לחבילה`); }
 await addInteraction('customer', rec.customer_id,
 `נחתם חוזה: ${nameOf('priceList', rec.price_item_id)} × ${rec.total_inserts} תמורת ${money(rec.total_price)}`);
 toast('החוזה נוצר — מודעות ייווצרו אוטומטית לכל גיליון');
