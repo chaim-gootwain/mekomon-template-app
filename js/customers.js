@@ -277,6 +277,8 @@ let c = _customers.find(x => x.id === id);
 if (!c) c = await custLoad(id, { required: true });
 const canWrite = ['admin', 'sales'].includes(profile.role);
 const canMoney = ['admin', 'sales'].includes(profile.role);
+// מודעות שלא שויכו לחבילה פעילה באותו גודל — משויכות לבד לפני שהמונה מחושב
+if (canMoney && typeof pkgAutoLink === 'function') { try { const _n = await pkgAutoLink([id]); if (_n) toast(`🔗 ${_n} מודעות שויכו אוטומטית לחבילה`); } catch (e) { } }
 
 // כל הנתונים הקשורים נטענים במקביל
 const [ads, contracts, charges, payments, notes, _portalToken] = await Promise.all([

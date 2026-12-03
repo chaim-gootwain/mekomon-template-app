@@ -521,6 +521,63 @@ async function packagesWithRemaining(customerId) {
   return out;
 }
 
+/* ===== שיוך אוטומטי של מודעות לחבילות =====
+   מודעה של הלקוח שלא שויכה לשום חבילה (למשל הוזנה לפני שהחבילה נפתחה) משויכת
+   לבד לחבילה פעילה של אותו לקוח באותו גודל (price_item_id), עד שהחבילה מתמלאת —
+   מהמודעה הוותיקה לחדשה, והחבילה הוותיקה קודם. מודעה שכבר חויבה בנפרד
+   (deal_stage חויבה/שולמה) לא משויכת אוטומטית — כדי לא לחייב אותה פעמיים —
+   וגם לא מודעה שנוצרה יותר מ-30 יום לפני פתיחת החבילה.
+   נקרא בפתיחת כרטיס לקוח, בדף החוזים, ביצירת חבילה ובהזנת מודעה חדשה. */
+function _pkgAutoPlan(contracts, usedMap, ads) {
+  const out = [];
+  const taken = new Set();
+  const cts = [...contracts].sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')) || a.id - b.id);
+  const pool = [...ads].sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')) || a.id - b.id);
+  for (const ct of cts) {
+    let left = (Number(ct.total_inserts) || 0) - (usedMap[ct.id] || 0) - (Number(ct.used_offset) || 0);
+    if (left <= 0 || !ct.price_item_id) continue;
+    for (const a of pool) {
+      if (left <= 0) break;
+      if (taken.has(a.id) || a.customer_id !== ct.customer_id || a.price_item_id !== ct.price_item_id) continue;
+      // רק מודעות מהתקופה של החבילה (עד 30 יום לפני פתיחתה) — לא מודעות ישנות שנמכרו בנפרד
+      const _from = Date.parse(String(ct.start_date || ct.created_at || '').slice(0, 10));
+      if (Number.isFinite(_from) && Date.parse(String(a.created_at || '').slice(0, 10)) < _from - 30 * 86400000) continue;
+      taken.add(a.id); out.push({ adId: a.id, contractId: ct.id }); left--;
+    }
+  }
+  return out;
+}
+async function pkgAutoLink(customerIds) {
+  try {
+    const ids = [...new Set((customerIds || []).map(Number).filter(n => n > 0))];
+    if (!ids.length) return 0;
+    const contracts = (await db.from('contracts').select('id,customer_id,price_item_id,total_inserts,used_offset,created_at,start_date').in('customer_id', ids).eq('active', true)).data || [];
+    if (!contracts.length) return 0;
+    const usedRows = (await db.from('ads').select('contract_id').in('contract_id', contracts.map(c => c.id)).not('status', 'in', '("cancelled","rejected")')).data || [];
+    const usedMap = {}; usedRows.forEach(r => { usedMap[r.contract_id] = (usedMap[r.contract_id] || 0) + 1; });
+    const custs = [...new Set(contracts.map(c => c.customer_id))];
+    const ads = ((await db.from('ads').select('id,customer_id,price_item_id,created_at,deal_stage').in('customer_id', custs)
+      .is('contract_id', null).not('status', 'in', '("cancelled","rejected")')).data || [])
+      .filter(a => !['invoiced', 'paid'].includes(a.deal_stage));
+    const plan = _pkgAutoPlan(contracts, usedMap, ads);
+    if (!plan.length) return 0;
+    const byCt = {}; plan.forEach(p => (byCt[p.contractId] = byCt[p.contractId] || []).push(p.adId));
+    let n = 0;
+    for (const [ctId, adIds] of Object.entries(byCt)) {
+      const { data: upd, error } = await db.from('ads').update({ contract_id: Number(ctId) }).in('id', adIds).is('contract_id', null).select('id');
+      if (error) { console.error('pkg auto-link', error); continue; }
+      const done = (upd || []).map(r => r.id);
+      n += done.length;
+      if (done.length) {
+        // החיוב שנוצר בפרסום — מסומן כשייך לחבילה (הסכום לא משתנה)
+        try { await db.from('charges').update({ contract_id: Number(ctId) }).in('ad_id', done).is('contract_id', null); } catch (e) { }
+        for (const id of done) { try { await addInteraction('ad', id, 'שויך אוטומטית לחבילה (אותו גודל)'); } catch (e) { } }
+      }
+    }
+    return n;
+  } catch (e) { console.error('pkg auto-link', e); return 0; }
+}
+
 /* שיוך מודעות קיימות לחבילה (מכרטיס הלקוח): מודעות שהוזנו לפני שהחבילה נוצרה,
    או שבחרו "בלי שיוך" — לא נספרות בניצול. בחירה בתיבות, עד מספר הפרסומים שנותרו.
    גם החיוב שנוצר למודעה בפרסום מקבל את מספר החבילה (contract_id) — בלי שינוי בסכום. */
@@ -578,7 +635,12 @@ async function packageLinkAd(adId, customerId) {
     const pkgs = await packagesWithRemaining(customerId);
     if (!pkgs.length) return;
     let chosen = pkgs[0];
-    if (pkgs.length > 1) {
+    // חבילה אחת בדיוק באותו גודל כמו המודעה — שיוך אוטומטי, בלי שאלה
+    let _sz = null;
+    try { _sz = ((await db.from('ads').select('price_item_id').eq('id', adId).limit(1)).data || [])[0]?.price_item_id || null; } catch (e) { }
+    const _same = _sz ? pkgs.filter(p => p.ct.price_item_id === _sz) : [];
+    if (_same.length === 1) chosen = _same[0];
+    else if (pkgs.length > 1) {
       const menu = pkgs.map((p, i) => `${i + 1}. ${nameOf('priceList', p.ct.price_item_id) || 'חבילה'} — נותרו ${p.left} מתוך ${p.total}`).join('\n');
       const raw = prompt(`ללקוח כמה חבילות פעילות — לאיזו לשייך את המודעה?\n${menu}\n\n(מספר, או ביטול לבלי שיוך)`, '1');
       if (raw === null) return;
