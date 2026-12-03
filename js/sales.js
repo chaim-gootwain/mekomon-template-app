@@ -146,17 +146,9 @@ function contractsDraw() {
 
 function _ctInjectCss() {
   if (document.getElementById('ctCss')) return;
-  // גופן רך ונוח לקריאה לדף החוזים (Assistant — תומך עברית); נפילה ל-Heebo אם לא נטען
-  if (!document.getElementById('ctFont')) {
-    const lk = document.createElement('link');
-    lk.id = 'ctFont'; lk.rel = 'stylesheet';
-    lk.href = 'https://fonts.googleapis.com/css2?family=Assistant:wght@400;500;600;700;800&display=swap';
-    document.head.appendChild(lk);
-  }
   const st = document.createElement('style');
   st.id = 'ctCss';
   st.textContent = `
-.ct-page,.ct-page button,.ct-page input,.ct-page .pill,.ct-page table{font-family:'Assistant','Heebo','Segoe UI','Arial Hebrew',Arial,sans-serif}
 .ct-page h2{font-weight:700;letter-spacing:-.01em}
 .ct-head h2{margin:0}
 .ct-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:16px}

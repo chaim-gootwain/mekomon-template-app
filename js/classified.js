@@ -474,11 +474,11 @@ async function classifiedSectionDesigned(issueId) {
   const html = `<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="utf-8">
 <title>הלוח — @@PAPER_NAME@@ · גיליון ${esc(String(issue.issue_number || ''))}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;700;800;900&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Assistant:wght@400;500;600;700;800&family=Heebo:wght@400;500;700;800;900&display=swap" rel="stylesheet">
 <style>
 :root{--navy:@@COLOR_DARK@@;--brand:@@COLOR_BRAND@@;--red:@@COLOR_GRAD@@;--lav:#e9eaf7;--ink:#1c2036;--line:#d5d8ee;}
 *{box-sizing:border-box;margin:0;padding:0;}
-body{font-family:'Heebo',Arial,sans-serif;background:var(--lav);color:var(--ink);}
+body{font-family:'Assistant','Heebo',Arial,sans-serif;background:var(--lav);color:var(--ink);}
 .toolbar{position:sticky;top:0;background:var(--navy);padding:9px;text-align:center;z-index:9;}
 .toolbar button{font-family:inherit;font-size:1rem;font-weight:800;background:var(--red);color:#fff;border:none;border-radius:8px;padding:9px 22px;cursor:pointer;}
 .page{max-width:960px;margin:14px auto;background:#fff;box-shadow:0 3px 18px rgba(29,39,101,.12);overflow:hidden;border-radius:6px;}
