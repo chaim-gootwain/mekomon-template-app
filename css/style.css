@@ -22,7 +22,7 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html { font-size: 15px; }
 body {
-font-family: 'Heebo', 'Segoe UI', 'Arial Hebrew', Arial, sans-serif;
+font-family: 'Assistant', 'Heebo', 'Segoe UI', 'Arial Hebrew', Arial, sans-serif;
 background: var(--bg); color: var(--ink); min-height: 100vh;
 }
 button { font-family: inherit; cursor: pointer; }
@@ -384,9 +384,9 @@ padding-top: 6px; border-top: 1px solid rgba(255,255,255,.12);
    CARBON OVERRIDES — סגנון קארבון (לבן + כחול-חשמל + מינימל)
    ============================================================ */
 
-/* גופן Inter מ-Google Fonts נטען ב-index.html */
+/* גופן Assistant (רך ונוח לקריאה, תומך עברית) נטען ב-index.html; Heebo כגיבוי */
 body {
-  font-family: 'Inter', 'Heebo', 'Segoe UI', 'Arial Hebrew', Arial, sans-serif;
+  font-family: 'Assistant', 'Heebo', 'Segoe UI', 'Arial Hebrew', Arial, sans-serif;
   background: var(--carbon-bg, #F4F5F7);
 }
 
