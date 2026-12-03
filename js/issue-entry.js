@@ -64,8 +64,8 @@ ${canWrite ? `<div class="card card-pad" style="margin-bottom:16px">
 <div class="field"><label>עסקה: סה"כ פרסומים (רק אם פותחים עסקה חדשה)</label><input id="ieDealTotal" type="number" dir="ltr" placeholder="למשל 10"></div>
 <div class="field"><label>הערה / מיקום מבוקש (מוצג בריחוף — לא בשם המודעה)</label><input id="ieDesc"></div>
 <div class="field"><label>עיצוב</label><select id="ieDesign">
-<option value="gfx">🎨 צריך עיצוב — לתור הגרפיקה</option>
-<option value="ready">📎 הלקוח שולח קובץ מוכן — בלי גרפיקה</option></select></div>
+<option value="ready">📎 הלקוח שולח קובץ מוכן — בלי גרפיקה</option>
+<option value="gfx">🎨 צריך עיצוב — לתור הגרפיקה</option></select></div>
 <div class="field"><label>הנחיה לעיצוב (אופציונלי)</label><textarea id="ieGfxNote" rows="2" placeholder="למשל: לפי הפרסום הקודם / קובץ מצורף / הנחיות ללקוח..."></textarea></div>
 </div>
 <div class="m-actions" style="margin-top:10px">

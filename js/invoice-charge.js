@@ -82,7 +82,12 @@ async function applyInvoiceToLedger(body, doc) {
     const _iDate = body.doc_date || today(); // תאריך המסמך → תאריך החיוב בספר החוב
     const _pDate = body.pay_date || body.doc_date || today(); // תאריך התשלום בספר החוב
     const total = _icDocTotal(doc, body);
-    if (!(total > 0)) return;
+    if (!(total > 0)) {
+      // מסמך חיוב בלי סכום — לא מדלגים בשקט: הקורא מציג "שגיאה בסנכרון ספר החוב",
+      // והמסמך מסומן בכרטיס הלקוח "⚠ לא נרשם בחוב"
+      if (IC_ORDER_KINDS.includes(kind)) throw new Error('לא נמצא סכום למסמך ' + ((doc && doc.doc_number) || '') + ' — החוב לא נרשם');
+      return;
+    }
     // חשבון עסקה / חשבונית מס נשמרים ב-EZcount ללא total (רק מסמכי תשלום) — משלימים כדי שהסכום יופיע בכרטיס
     try { if (doc && doc.id && (doc.total == null) && !IC_CREDIT_KINDS.includes(kind)) { await db.from('documents').update({ total: total }).eq('id', doc.id); } } catch (e) { }
     const ref = _icRef(doc, body);
