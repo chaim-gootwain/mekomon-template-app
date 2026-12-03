@@ -201,7 +201,11 @@ Deno.serve(async (req)=>{
       mode,
       payment_method: payment?.method || null,
       vat_included: !!vat_included,
-      total: paymentArr.length ? payload.price_total : null,
+      // סכום המסמך: במסמך תשלום — סכום התשלום; בחשבון עסקה / חשבונית מס — הסה"כ
+      // ש-EZcount חישב (calculatedData.price_total). בלי זה המסמך נשמר בלי סכום,
+      // והכרטיס הציג "—" אם סנכרון החוב בדפדפן לא הושלם.
+      total: paymentArr.length ? payload.price_total
+        : (Number(raw?.calculatedData?.price_total) > 0 ? Number(raw.calculatedData.price_total) : null),
       // _sent: השורות וההערה כפי שנשלחו — כדי שאפשר יהיה לקרוא את פירוט המסמך
       // אחר כך (למשל "חשבונית מס לפי חשבון עסקה X" בסוכן). בלי מיגרציה: raw
       // היא עמודת jsonb קיימת, התגובה של EZcount נשמרת לצדה כמו קודם.
