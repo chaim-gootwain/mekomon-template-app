@@ -106,7 +106,7 @@
     probe('t-css', 'css/style.css').then(function(ok){ results.css = ok; }),
     probe('t-db', '@@SUPABASE_URL@@/auth/v1/health',
       {headers:{apikey:'@@SUPABASE_KEY@@'}}).then(function(ok){ results.db = ok; }),
-    probe('t-fonts', 'https://fonts.googleapis.com/css2?family=Heebo&display=swap').then(function(ok){ results.fonts = ok; }),
+    probe('t-fonts', 'https://fonts.googleapis.com/css2?family=Assistant&display=swap').then(function(ok){ results.fonts = ok; }),
     probe('t-cdn', 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/package.json').then(function(ok){ results.cdn = ok; })
   ]).then(function(){
     var v = document.getElementById('verdict');
