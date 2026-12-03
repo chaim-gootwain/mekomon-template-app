@@ -161,6 +161,14 @@ async function applyInvoiceToLedger(body, doc) {
       // חיובי "מודעה: …" פתוחים של המודעות שבמסמך (נוצרו בפרסום, לפני ההפקה) —
       // החשבונית מחליפה אותם; בלי זה המודעה נספרת פעמיים בחוב. רק חיוב בלי תשלומים.
       const _adIds = (body.ad_ids || []).map(Number).filter(n => n > 0);
+      // חשבונית על חבילה שלמה (contract_ref): החשבונית כוללת את כל הפרסומים —
+      // גם חיובי המודעות שכבר פורסמו במסגרת החבילה נכנסים אליה (במקום להישאר חוב נפרד)
+      if (body.contract_ref) {
+        try {
+          const _cAds = (await db.from('ads').select('id').eq('contract_id', Number(body.contract_ref))).data || [];
+          _cAds.forEach(a => { if (!_adIds.includes(a.id)) _adIds.push(a.id); });
+        } catch (e) { console.error('contract-ads', e); }
+      }
       if (_adIds.length) {
         try {
           // גם 'overdue': חיוב מודעה שעבר מועדו (billing.js מסמן) — אחרת נשאר כפול (לרנר נחמה, 22.11.2026)
