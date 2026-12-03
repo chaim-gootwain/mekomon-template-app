@@ -52,8 +52,47 @@ function invEnsureStyles() {
 async function loadCustomerDocs(cid) {
   try {
     const { data } = await db.from('documents').select('*').eq('customer_id', cid).order('created_at', { ascending: false });
-    return data || [];
+    const docs = data || [];
+    // חשבון עסקה / חשבונית מס שהופקו בלי רשומת חוב (סנכרון שנכשל) — מסומנים בכרטיס עם כפתור השלמה
+    try {
+      if (docs.some(d => d.status === 'issued' && ['proforma', 'tax_invoice'].includes(d.doc_kind)) && typeof _icHasDocTag === 'function') {
+        const chg = (await db.from('charges').select('invoice_number,notes').eq('customer_id', cid)).data || [];
+        const pays = (await db.from('payments').select('notes').eq('customer_id', cid)).data || [];
+        docs.forEach(d => {
+          const num = String(d.doc_number || '').trim();
+          if (!num || d.status !== 'issued' || !['proforma', 'tax_invoice'].includes(d.doc_kind)) return;
+          const has = chg.some(c => _icHasDocTag(c.notes, num) || String(c.invoice_number || '').trim() === num) || pays.some(p => _icHasDocTag(p.notes, num));
+          if (!has && _invDocGross(d) > 0) d._noLedger = true;
+        });
+      }
+    } catch (e) { }
+    return docs;
   } catch (e) { return []; }
+}
+/* סכום המסמך: total, ואם חסר — הסה"כ ש-EZcount חישב (raw.calculatedData.price_total) */
+function _invDocGross(d) {
+  const t = Number(d && d.total);
+  if (Number.isFinite(t) && t > 0) return t;
+  const cd = d && d.raw && d.raw.calculatedData;
+  const g = cd ? Number(cd.price_total) : 0;
+  return Number.isFinite(g) && g > 0 ? Math.round(g * 100) / 100 : 0;
+}
+/* רישום חוב פתוח למסמך שהופק בלי רשומת חוב — דרך מנגנון "השלמת חוב מחשבוניות" (כולל בדיקת כפילות) */
+async function invDocToLedger(docId) {
+  const d = (await db.from('documents').select('*').eq('id', docId).limit(1)).data?.[0];
+  if (!d) { toast('מסמך לא נמצא', true); return; }
+  const gross = _invDocGross(d);
+  if (!(gross > 0)) { toast('לא נמצא סכום למסמך — יש לרשום חוב ידנית בכרטסת', true); return; }
+  const cd = (d.raw && d.raw.calculatedData) || {};
+  if (!confirm('לרשום חוב פתוח של ' + money(gross) + ' עבור ' + (DOC_KIND_HE[d.doc_kind] || 'מסמך') + ' ' + d.doc_number + '?')) return;
+  _invRecItems = [{
+    docId: d.id, num: String(d.doc_number).trim(), kind: d.doc_kind, isPay: false, cust: d.customer_id,
+    name: (cache.customers || []).find(x => x.id === d.customer_id)?.name || ('לקוח #' + d.customer_id),
+    gross, vat: Number(cd.vat_price) || 0, date: (cd.date && /^\d{4}-\d{2}-\d{2}/.test(cd.date) ? String(cd.date).slice(0, 10) : String(d.created_at || today()).slice(0, 10)),
+  }];
+  await invRecMark(d.id, 'open');
+  document.getElementById('viewBack')?.classList.remove('open');
+  if (typeof openCustomerCard === 'function') openCustomerCard(d.customer_id);
 }
 
 function invStatusPill(s) {
@@ -81,9 +120,10 @@ function invPanelHtml(cust, docs, issMap) {
       <td>${DOC_KIND_HE[d.doc_kind] || esc(d.doc_kind)}${(() => { const _g = _issForDoc(d); return _g ? `<div style="font-size:.72rem;color:var(--muted)">${esc(_g)}</div>` : ''; })()}</td>
       <td dir="ltr">${esc(d.doc_number) || '—'}</td>
       <td>${heDate(d.created_at)}</td>
-      <td>${d.total != null ? money(d.total) : '—'}</td>
+      <td>${_invDocGross(d) > 0 ? money(_invDocGross(d)) : (d.total != null ? money(d.total) : '—')}${d._noLedger ? `<div style="font-size:.72rem;color:var(--danger,#c0392b);margin-top:2px">⚠ לא נרשם בחוב</div>` : ''}</td>
       <td>${invStatusPill(d.status)}</td>
       <td>${d.pdf_url ? `<a class="btn btn-sm btn-ghost" href="${esc(d.pdf_url)}" target="_blank" rel="noopener">PDF</a>` : ''}
+          ${d._noLedger ? `<button class="btn btn-sm" style="background:#d35400;color:#fff" onclick="invDocToLedger(${d.id})" title="המסמך הופק אבל החוב לא נרשם — יוצר חוב פתוח בכרטסת">📌 רשום בחוב</button>` : ''}
           ${d.status === 'issued' && ['proforma', 'tax_invoice'].includes(d.doc_kind) && ((d.raw && d.raw.doc_uuid) || d.doc_uuid)
       ? `<button class="btn btn-sm" onclick="invIssueReceiptFor(${d.id})">🧾 ${d.doc_kind === 'tax_invoice' ? 'קבלה' : 'מס-קבלה'}</button>` : ''}
           ${d.status === 'issued' && d.doc_kind !== 'credit'

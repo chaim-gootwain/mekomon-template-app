@@ -151,12 +151,13 @@ async function applyInvoiceToLedger(body, doc) {
     }
 
     if (IC_ORDER_KINDS.includes(kind)) {
-      // חוב פתוח חדש
-      await db.from('charges').insert({
+      // חוב פתוח חדש — כישלון כאן חייב להיראות (אחרת החשבונית "הופקה" בלי חוב ובלי סימן)
+      const { error: _oe } = await db.from('charges').insert({
         customer_id: cid, amount: total, description: baseDesc,
         issued_date: _iDate, due_date: _icDue(cust.payment_terms), status: 'invoiced',
         invoice_number: docNum || null, agent_id: cust.agent_id || null, notes: 'סונכרן מחשבונית' + tag,
       });
+      if (_oe) throw _oe;
       // חיובי "מודעה: …" פתוחים של המודעות שבמסמך (נוצרו בפרסום, לפני ההפקה) —
       // החשבונית מחליפה אותם; בלי זה המודעה נספרת פעמיים בחוב. רק חיוב בלי תשלומים.
       const _adIds = (body.ad_ids || []).map(Number).filter(n => n > 0);
@@ -208,5 +209,5 @@ async function applyInvoiceToLedger(body, doc) {
       if (ins.data) await db.from('payments').insert({ charge_id: ins.data.id, customer_id: cid, amount: plan.leftover, method: _icPayMethod(), paid_date: _pDate, notes: 'תשלום מחשבונית' + tag, created_by: (typeof profile !== 'undefined' ? profile.id : null) });
     }
     return { settled: total, leftover: plan.leftover };
-  } catch (e) { console.error('invoice-charge', e); }
+  } catch (e) { console.error('invoice-charge', e); throw e; } // הקוראים מציגים "שגיאה בסנכרון ספר החוב"
 }
