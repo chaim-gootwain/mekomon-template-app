@@ -521,6 +521,56 @@ async function packagesWithRemaining(customerId) {
   return out;
 }
 
+/* שיוך מודעות קיימות לחבילה (מכרטיס הלקוח): מודעות שהוזנו לפני שהחבילה נוצרה,
+   או שבחרו "בלי שיוך" — לא נספרות בניצול. בחירה בתיבות, עד מספר הפרסומים שנותרו.
+   גם החיוב שנוצר למודעה בפרסום מקבל את מספר החבילה (contract_id) — בלי שינוי בסכום. */
+async function pkgLinkExistingOpen(contractId) {
+  const ct = (await run(db.from('contracts').select('*').eq('id', contractId).limit(1)))[0];
+  if (!ct) { toast('החבילה לא נמצאה', true); return; }
+  const pk = (await packagesWithRemaining(ct.customer_id)).find(p => p.ct.id === ct.id);
+  const left = pk ? pk.left : 0;
+  if (!left) { toast('החבילה כבר נוצלה במלואה', true); return; }
+  const ads = await run(db.from('ads').select('id,title,issue_id,status,price,discount,created_at')
+    .eq('customer_id', ct.customer_id).is('contract_id', null).not('status', 'in', '("cancelled","rejected")')
+    .order('created_at', { ascending: true }));
+  if (!ads.length) { toast('אין מודעות לא משויכות'); return; }
+  const iss = id => { const i = (cache.issues || []).find(x => x.id === id); return i ? 'גיליון ' + i.issue_number : ''; };
+  const st = s => (typeof STATUS !== 'undefined' && STATUS.ad && STATUS.ad[s]) ? STATUS.ad[s][0] : s;
+  document.getElementById('pkgLinkOv')?.remove();
+  const ov = document.createElement('div');
+  ov.id = 'pkgLinkOv';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:10000;padding:16px';
+  ov.addEventListener('click', e => { if (e.target === ov) ov.remove(); });
+  ov.innerHTML = `<div style="background:var(--card,#fff);border-radius:14px;padding:18px;max-width:480px;width:100%;direction:rtl;max-height:85vh;overflow:auto">
+    <h3 style="margin:0 0 4px">🔗 שיוך מודעות לחבילה</h3>
+    <p class="muted" style="font-size:.85rem;margin:0 0 10px">${esc(nameOf('priceList', ct.price_item_id) || 'חבילה')} × ${ct.total_inserts} · נותרו <b>${left}</b>. סמן/י את המודעות שפורסמו במסגרת החבילה:</p>
+    <div style="display:flex;flex-direction:column;gap:6px">${ads.map(a => `<label style="display:flex;gap:8px;align-items:center;padding:8px 10px;border:1px solid var(--line,#e5e7eb);border-radius:9px;cursor:pointer">
+      <input type="checkbox" class="pkgLinkCb" value="${a.id}" style="width:auto" onchange="_pkgLinkLimit(${left})">
+      <span style="flex:1"><b>${esc(a.title || 'מודעה')}</b><span class="muted" style="font-size:.8rem"> · ${esc(iss(a.issue_id))} · ${esc(st(a.status))}</span></span>
+      <span style="font-size:.85rem">${money(Math.max(0, (Number(a.price) || 0) - (Number(a.discount) || 0)))}</span></label>`).join('')}</div>
+    <div class="m-actions" style="margin-top:14px">
+      <button class="btn" onclick="pkgLinkExistingSave(${ct.id}, ${ct.customer_id})">שייך לחבילה</button>
+      <button class="btn btn-ghost" onclick="document.getElementById('pkgLinkOv').remove()">ביטול</button>
+    </div></div>`;
+  document.body.appendChild(ov);
+}
+function _pkgLinkLimit(left) {
+  const cbs = [...document.querySelectorAll('.pkgLinkCb')];
+  const n = cbs.filter(c => c.checked).length;
+  cbs.forEach(c => { if (!c.checked) c.disabled = n >= left; });
+}
+async function pkgLinkExistingSave(contractId, customerId) {
+  const ids = [...document.querySelectorAll('.pkgLinkCb:checked')].map(c => Number(c.value));
+  if (!ids.length) { toast('לא נבחרו מודעות', true); return; }
+  await run(db.from('ads').update({ contract_id: contractId }).in('id', ids).is('contract_id', null));
+  // החיוב שנוצר בפרסום (חיוב פר-מודעה) — מסומן כשייך לחבילה; הסכום לא משתנה
+  try { await db.from('charges').update({ contract_id: contractId }).in('ad_id', ids).is('contract_id', null); } catch (e) { }
+  for (const id of ids) { try { await addInteraction('ad', id, 'שויך לחבילה (מכרטיס הלקוח)'); } catch (e) { } }
+  document.getElementById('pkgLinkOv')?.remove();
+  toast(`✓ ${ids.length} מודעות שויכו לחבילה`);
+  if (typeof openCustomerCard === 'function') openCustomerCard(customerId);
+}
+
 /* שיוך מודעה חדשה לחבילה פעילה (נקרא אחרי שמירת מודעה ידנית).
    חבילה אחת → שיוך אוטומטי; כמה → בחירה; אין → לא קורה כלום. */
 async function packageLinkAd(adId, customerId) {
