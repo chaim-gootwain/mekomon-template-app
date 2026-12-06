@@ -436,7 +436,7 @@ openForm('עריכת מודעה — ' + (nameOf('customers', a.customer_id) || '
 { name: 'page_number', label: 'עמוד', type: 'number' },
 { name: 'deal_stage', label: 'שלב עסקה', type: 'select', options: stageOpts },
 { name: 'requested_placement', label: 'מיקום מבוקש / הערה' },
-{ name: 'layout_orient', label: 'כיוון בהרכבת PDF (ללא = אוטומטי לפי הקובץ)', type: 'select', options: [{ v: 'v', t: '↕ מאונך' }, { v: 'h', t: '↔ מאוזן' }, { v: 'r', t: '⟳ מסובבת — רגלי המודעה החוצה (לפי העמוד)' }, { v: 'rr', t: '⟳ מסובבת — ראש המודעה ימינה' }, { v: 'rl', t: '⟲ מסובבת — ראש המודעה שמאלה' }] },
+{ name: 'layout_orient', label: 'כיוון בהרכבת PDF (ללא = אוטומטי לפי הקובץ; בלי קובץ: חצי עמוד לרוחב, רבע עמוד לאורך)', type: 'select', options: [{ v: 'v', t: '↕ מאונך' }, { v: 'h', t: '↔ מאוזן' }, { v: 'r', t: '⟳ מסובבת — רגלי המודעה החוצה (לפי העמוד)' }, { v: 'rr', t: '⟳ מסובבת — ראש המודעה ימינה' }, { v: 'rl', t: '⟲ מסובבת — ראש המודעה שמאלה' }] },
 ].concat(a.status !== 'published' && typeof adSendToGraphics === 'function' ? [
 { name: '_gfx_note', label: a.status === 'in_graphics' ? '🎨 הנחיה נוספת לגרפיקאית (ריק = בלי שינוי)' : '🎨 לשלוח לגרפיקה לעיצוב / תיקון — מה לעשות? (ריק = לא לשלוח)', type: 'textarea', rows: 2 },
 ] : []), a, async (rec) => {
