@@ -251,6 +251,26 @@ async function invOpenModal(c, kind, isPayment, opts = {}) {
     // מזהה, ו-EZcount + ezcount-doc מזהים כפילות במקום להפיק מסמך מס שני
     txn: 'emu-inv-' + c.id + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
   };
+  // חשבון עסקה / חשבונית מס ידני מכרטיס הלקוח: חיובי מודעות פתוחים (נוצרו בפרסום) —
+  // מוצגים עם תיבות סימון; מודעה שסומנה נכנסת לחשבונית והחיוב שלה מוחלף בה (בלי כפל)
+  _invState.adCh = [];
+  if (!isPayment && !opts.parentUuid && !(opts.lines && opts.lines.length) && !(Array.isArray(opts.adIds) && opts.adIds.length) && !opts.contractId) {
+    try {
+      const chs = (await db.from('charges').select('id,ad_id,amount,description').eq('customer_id', c.id)
+        .not('ad_id', 'is', null).in('status', ['pending', 'overdue']).order('issued_date', { ascending: true })).data || [];
+      if (chs.length) {
+        const paid = new Set(((await db.from('payments').select('charge_id').in('charge_id', chs.map(x => x.id))).data || []).map(p => p.charge_id));
+        const adRows = (await db.from('ads').select('id,issue_id,deal_stage').in('id', chs.map(x => x.ad_id))).data || [];
+        chs.filter(x => !paid.has(x.id)).forEach(x => {
+          const ad = adRows.find(a => a.id === x.ad_id) || {};
+          if (['invoiced', 'paid'].includes(ad.deal_stage)) return;
+          const iss = (cache.issues || []).find(i => i.id === ad.issue_id) || _invIssues.find(i => i.id === ad.issue_id);
+          _invState.adCh.push({ chargeId: x.id, adId: x.ad_id, amount: Number(x.amount) || 0, on: false,
+            label: String(x.description || 'מודעה') + (iss ? ' — גיליון ' + iss.issue_number : '') });
+        });
+      }
+    } catch (e) { _invState.adCh = []; }
+  }
   // תשלום ללא שיוך למסמך-אב — טוענים את החוב הפתוח כדי להציג למה התשלום ייזקף
   if (isPayment && !opts.parentUuid) {
     try {
@@ -345,6 +365,13 @@ function invRenderModal() {
       <input value="${esc(s.orderRef || '')}" dir="ltr" oninput="_invState.orderRef=this.value" placeholder="למשל PO-1234"></div>
     <div class="field"><label>גיליון (לשורה האוטומטית)</label>
       <select onchange="invSetIssue(this.value)">${issOpts}</select></div>
+    ${(!s.isPayment && s.adCh && s.adCh.length) ? `<div style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:9px;padding:8px 11px;margin:0 0 10px;font-size:.85rem">
+      <b>חיובי מודעות פתוחים — לכלול בחשבונית?</b>
+      <div class="muted" style="font-size:.76rem;margin:2px 0 6px">מודעה שתסומן תתווסף כשורה, והחיוב הנפרד שלה יוחלף בחשבונית (בלי חוב כפול)</div>
+      ${s.adCh.map((o, i) => `<label style="display:flex;gap:8px;align-items:center;padding:3px 0;cursor:pointer">
+        <input type="checkbox" style="width:auto" ${o.on ? 'checked' : ''} onchange="invAdChToggle(${i}, this.checked)">
+        <span style="flex:1">${esc(o.label)}</span><b>${money(o.amount)}</b></label>`).join('')}
+    </div>` : ''}
     <div class="inv-lh"><span>תיאור</span><span>כמות</span><span>מחיר</span><span>% הנחה</span><span></span></div>
     <div id="invLinesBox">${lines}</div>
     <div class="m-actions" style="flex-wrap:wrap;margin-top:6px">
@@ -361,6 +388,20 @@ function invRenderModal() {
       <button class="btn btn-ghost" onclick="invCloseModal()">ביטול</button>
     </div>
   </div>`;
+}
+/* סימון חיוב מודעה פתוח: מוסיף/מסיר שורה בחשבונית (המחיר לפני מע"מ; ב"כולל מע"מ" — מגולם) */
+function invAdChToggle(i, on) {
+  const s = _invState; if (!s || !s.adCh || !s.adCh[i]) return;
+  const o = s.adCh[i]; o.on = !!on;
+  s.lines = s.lines.filter(l => l._adCh !== o.chargeId);
+  if (on) {
+    // שורת ברירת המחדל הריקה (בלי מחיר) מוחלפת בשורת המודעה
+    s.lines = s.lines.filter(l => Number(l.price) > 0 || l._adCh);
+    const price = s.vatInc ? Math.round(o.amount * (1 + _invVatRate()) * 100) / 100 : o.amount;
+    s.lines.push({ details: o.label, amount: 1, price, disc: 0, _adCh: o.chargeId });
+  }
+  if (!s.lines.length) s.lines.push({ details: '', amount: 1, price: '' });
+  invRenderModal();
 }
 function invLineSet(i, k, v) { if (_invState && _invState.lines[i]) { _invState.lines[i][k] = v; invUpdateTotal(); } }
 /* פירוט מלא: בסיס / מע"מ / סה"כ — משתנה חי לפי "כולל מע"מ" (תצוגה מקדימה) */
@@ -459,6 +500,9 @@ async function invSubmit() {
   if (_issueIds.size) { try { const { data: _mAds } = await db.from('ads').select('id').eq('customer_id', cid).in('issue_id', [..._issueIds]).not('status', 'in', '("cancelled","rejected")'); if (_mAds) body.ad_ids = _mAds.map(a => a.id); } catch (e) { } }
   // שיוך מפורש של מודעות לחשבונית (הפקה מחוזה / ממודעה בודדת) — גובר על נגזרת הגיליון
   if (s.adIds && s.adIds.length) body.ad_ids = s.adIds;
+  // מודעות שסומנו מתוך "חיובי מודעות פתוחים" — רק אם השורה שלהן עדיין בחשבונית
+  const _selAds = (s.adCh || []).filter(o => o.on && s.lines.some(l => l._adCh === o.chargeId)).map(o => o.adId);
+  if (_selAds.length) body.ad_ids = [...new Set([...(body.ad_ids || []), ..._selAds])];
   // חשבונית על חוזה שלם — אחרי ההפקה החוזה יסומן "חויב מראש" (invCall)
   if (s.contractId) body.contract_ref = s.contractId;
   // רושמים על החשבונית לאיזה גיליון(ות) היא שייכת — נשמר בהערת המסמך ובתיאור החיוב
