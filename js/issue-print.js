@@ -12,7 +12,8 @@ PDF אחד של כל הגיליון. לא כותב שום דבר למסד.
 - הגדרות: settings.print_layout (JSON) — שוליים, טורים×שורות, רווחים,
   עמודים בלי מסגרת, שדות טקסט משתנים. נערך בכרטיס בהגדרות.
 - גודל מודעה: יחידות השיבוץ האוטומטי (alItemUnits ב-issues.js) →
-  מספר משבצות בגריד; הכיוון (לרוחב/לגובה) נבחר לפי יחס הקובץ.
+  מספר משבצות בגריד; הכיוון (לרוחב/לגובה) נבחר לפי יחס הקובץ. בלי קובץ ובלי
+  בחירה ידנית — לפי הגודל: חצי עמוד לרוחב, רבע עמוד לאורך (pibDefaultOrient).
 - צבע: הקבצים נכנסים כמו שהם (וקטור/CMYK נשמרים); הטקסט המשתנה נכתב
   בווקטור CMYK. אין המרת RGB→CMYK בדפדפן.
 - pdf-lib / fontkit / גופן Heebo נטענים לפי דרישה מ-js/vendor.
@@ -215,6 +216,17 @@ function pibEditorialMap(pages, adPages, n, onlyPages) {
   const map = {};
   free.slice(0, n).forEach((p, i) => { map[p] = i; });
   return { map, empty: free.slice(n), extra: Math.max(0, n - free.length) };
+}
+/* כיוון ברירת מחדל לפי שם הגודל במחירון — רק למודעה בלי קובץ ובלי כיוון שנבחר ידנית:
+   מילה מפורשת בשם (לאורך/מאונך → 'v', לרוחב/מאוזן → 'h') גוברת; אחרת רבע עמוד → לאורך,
+   חצי עמוד → לרוחב. שאר הגדלים — בלי ברירת מחדל (null) */
+function pibDefaultOrient(sizeName) {
+  const s = String(sizeName || '');
+  if (/לאורך|מאונך|אנכי/.test(s)) return 'v';
+  if (/לרוחב|מאוזן|אופקי/.test(s)) return 'h';
+  if (/רבע/.test(s)) return 'v';
+  if (/חצי/.test(s)) return 'h';
+  return null;
 }
 /* מודעה שמסמנת מקום לכתבות: "כתבות" בכותרת או בשם הגודל במחירון */
 function pibIsArticleAd(a, priceList) {
@@ -582,7 +594,9 @@ async function fpBuildPrintPdf(proof) {
         const asp = loaded[a.id] ? loaded[a.id].aspect : null;
         // מסובבת: המשבצת נבחרת לפי הקובץ כשהוא מסובב (קובץ רחב → משבצת גבוהה)
         if (pibAdTurn(a.layout_orient, p)) return { id: a.id, cells: c.cells, aspect: asp ? 1 / asp : null, orient: null };
-        return { id: a.id, cells: c.cells, aspect: asp, orient: a.layout_orient || null };
+        // בלי קובץ ובלי בחירה ידנית — ברירת מחדל לפי הגודל (חצי עמוד לרוחב, רבע עמוד לאורך)
+        const _defO = (!asp && !a.layout_orient) ? pibDefaultOrient(((cache.priceList || []).find(x => x.id === a.price_item_id) || {}).name) : null;
+        return { id: a.id, cells: c.cells, aspect: asp, orient: a.layout_orient || _defO || null };
       });
       const pack = pibPackPage(g, items);
       const used = pack.placed.reduce((n, s) => n + s.w * s.h, 0);
@@ -1002,5 +1016,5 @@ async function printLayoutSave() {
 
 /* חשיפת הלוגיקה הטהורה לבדיקות node (לא פעיל בדפדפן) */
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { pibBidiRuns, pibHebNum, pibMasterLeftovers, pibCellsFor, pibPackPage, pibSlotRect, pibGrid, pibPageSet, pibFieldText, pibEditorialMap, pibNormRot, pibJpegRotation, pibRotPlace, pibOutwardRot, pibAdTurn, pibChainAds, pibZipName, pibIsArticleAd, pibArticlePages, pibSpreadPartner, pibIsSpreadAspect, pibMasterIssues };
+  module.exports = { pibBidiRuns, pibHebNum, pibMasterLeftovers, pibCellsFor, pibPackPage, pibSlotRect, pibGrid, pibPageSet, pibFieldText, pibEditorialMap, pibNormRot, pibJpegRotation, pibRotPlace, pibOutwardRot, pibAdTurn, pibChainAds, pibZipName, pibIsArticleAd, pibArticlePages, pibSpreadPartner, pibIsSpreadAspect, pibMasterIssues, pibDefaultOrient };
 }

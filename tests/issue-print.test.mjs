@@ -4,7 +4,15 @@ import { createRequire } from 'module';
 import assert from 'assert';
 const require = createRequire(import.meta.url);
 global.Pages = {}; global.window = {}; global.cache = { settings: {} };
-const { pibBidiRuns, pibHebNum, pibMasterLeftovers, pibCellsFor, pibPackPage, pibSlotRect, pibGrid, pibPageSet, pibFieldText, pibEditorialMap, pibNormRot, pibJpegRotation, pibRotPlace, pibOutwardRot, pibAdTurn, pibChainAds, pibZipName, pibIsArticleAd, pibArticlePages, pibSpreadPartner, pibIsSpreadAspect, pibMasterIssues } = require('../js/issue-print.js');
+const { pibBidiRuns, pibHebNum, pibMasterLeftovers, pibCellsFor, pibPackPage, pibSlotRect, pibGrid, pibPageSet, pibFieldText, pibEditorialMap, pibNormRot, pibJpegRotation, pibRotPlace, pibOutwardRot, pibAdTurn, pibChainAds, pibZipName, pibIsArticleAd, pibArticlePages, pibSpreadPartner, pibIsSpreadAspect, pibMasterIssues, pibDefaultOrient } = require('../js/issue-print.js');
+
+// כיוון ברירת מחדל לפי שם הגודל (מודעה בלי קובץ)
+assert.strictEqual(pibDefaultOrient('חצי עמוד'), 'h');
+assert.strictEqual(pibDefaultOrient('רבע עמוד'), 'v');
+assert.strictEqual(pibDefaultOrient('חצי עמוד לאורך'), 'v');
+assert.strictEqual(pibDefaultOrient('רבע עמוד לרוחב'), 'h');
+assert.strictEqual(pibDefaultOrient('עמוד מלא'), null);
+assert.strictEqual(pibDefaultOrient(''), null);
 
 let passed = 0;
 function t(name, fn) {
