@@ -999,8 +999,18 @@ function _custDupAdCharges(live, ads) {
 function _custLedgerHtml(charges, payments, ads) {
   const live = (charges || []).filter(c => !['cancelled', 'lost'].includes(c.status));
   const dupOf = _custDupAdCharges(live, ads);
+  // חיוב מודעה פתוח שכבר יש לו חשבונית (אותו גיליון, או סכום = מחיר המודעה / כולל מע"מ) — כפתור "שייך לחשבונית"
+  const _vat = 1 + ((Number((cache.settings || {}).vat_rate) > 0 ? Number(cache.settings.vat_rate) : 18) / 100);
+  const _invCh = live.filter(c => !c.ad_id && c.invoice_number && /מחשבונית/.test(c.notes || '') && Number(c.amount) > 0);
+  const _linkTo = c => {
+    if (!c.ad_id || !['pending', 'overdue'].includes(c.status)) return null;
+    if (dupOf[c.id] && dupOf[c.id] !== '—') return dupOf[c.id];
+    const a = Number(c.amount) || 0; if (!(a > 0)) return null;
+    const m = _invCh.filter(x => Math.abs(Number(x.amount) - a * _vat) < 0.05 || Math.abs(Number(x.amount) - a) < 0.01);
+    return m.length === 1 ? String(m[0].invoice_number) : null; // רק התאמה חד-משמעית
+  };
   const rows = [];
-  live.forEach(c => rows.push({ date: c.issued_date, type: 'charge', desc: c.description || 'חיוב', amount: Number(c.amount) || 0, inv: c.invoice_number, status: c.status, id: c.id, cid: c.customer_id }));
+  live.forEach(c => rows.push({ date: c.issued_date, type: 'charge', desc: c.description || 'חיוב', amount: Number(c.amount) || 0, inv: c.invoice_number, status: c.status, id: c.id, cid: c.customer_id, linkTo: _linkTo(c) }));
   (payments || []).forEach(p => rows.push({ date: p.paid_date, type: 'pay', desc: 'תשלום' + (PAY_METHODS[p.method] ? ' · ' + PAY_METHODS[p.method] : '') + (p.notes ? ' · ' + p.notes : ''), amount: Number(p.amount) || 0 }));
   rows.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
   if (!rows.length) return '<p class="muted">אין תנועות כספיות</p>';
@@ -1015,10 +1025,35 @@ function _custLedgerHtml(charges, payments, ads) {
       <td style="color:#b91c1c">${r.type === 'charge' ? money(r.amount) : ''}</td>
       <td style="color:#15803d">${r.type === 'pay' ? money(r.amount) : ''}</td>
       <td><b style="color:${bal > 0.001 ? '#b91c1c' : '#15803d'}">${money(bal)}</b></td>
-      <td>${canCancel && openCharge ? `<button class="btn btn-sm btn-danger-ghost" title="ביטול חיוב (חוב כפול / נרשם בטעות)" onclick="custChargeCancel(${r.id}, ${r.cid})">✕</button>` : ''}</td>
+      <td style="white-space:nowrap">${r.linkTo && ['admin', 'sales'].includes(profile.role) ? `<button class="btn btn-sm" title="המודעה כבר כלולה בחשבונית — החיוב הנפרד יבוטל והמודעה תסומן 'חויבה'" onclick="custAdChargeToDoc(${r.id}, ${r.cid}, '${esc(r.linkTo)}')">🔗 שייך לחשבונית ${esc(r.linkTo)}</button> ` : ''}${canCancel && openCharge ? `<button class="btn btn-sm btn-danger-ghost" title="ביטול חיוב (חוב כפול / נרשם בטעות)" onclick="custChargeCancel(${r.id}, ${r.cid})">✕</button>` : ''}</td>
     </tr>`;
   }).join('');
   return `<div class="table-wrap"><table class="data"><thead><tr><th>תאריך</th><th>תיאור</th><th>חיוב</th><th>תשלום</th><th>יתרה</th><th></th></tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
+/* שיוך חיוב מודעה פתוח לחשבונית שכבר הופקה עליה: החיוב הנפרד מבוטל (רק בלי
+   תשלומים), והמודעה מסומנת "חויבה" — כך פרסום מאוחר שלה לא ייצור חיוב נוסף. */
+async function custAdChargeToDoc(chargeId, custId, docNum) {
+  if (!['admin', 'sales'].includes(profile.role)) return;
+  const ch = await run(db.from('charges').select('id,ad_id,amount,description,status,notes').eq('id', chargeId).single());
+  if (!ch || !['pending', 'overdue'].includes(ch.status)) { toast('החיוב כבר לא פתוח', true); return; }
+  const pays = await run(db.from('payments').select('id').eq('charge_id', chargeId));
+  if ((pays || []).length) { toast('לחיוב הזה נרשמו תשלומים — אי אפשר לשייך אותו לחשבונית. טפל דרך זיכוי.', true); return; }
+  if (!confirm('המודעה "' + (ch.description || '') + '" (' + money(ch.amount) + ') כלולה בחשבונית ' + docNum + '?\n' +
+    'החיוב הנפרד יבוטל, והמודעה תסומן "חויבה" — החוב יישאר רק על החשבונית.')) return;
+  await run(db.from('charges').update({
+    status: 'cancelled', notes: ((ch.notes || '') + ' · הוחלף בחשבונית ' + docNum + ' (שיוך מהכרטסת)').trim(),
+  }).eq('id', chargeId));
+  if (ch.ad_id) {
+    try {
+      const doc = ((await db.from('documents').select('*').eq('customer_id', custId).eq('doc_number', String(docNum)).eq('status', 'issued').limit(1)).data || [])[0];
+      if (doc && typeof invLinkAdsToDoc === 'function') await invLinkAdsToDoc(doc, [ch.ad_id]);
+      else await db.from('ads').update({ deal_stage: 'invoiced' }).eq('id', ch.ad_id).or('deal_stage.is.null,deal_stage.neq.paid');
+    } catch (e) { console.error('link ad to doc', e); }
+    try { await addInteraction('ad', ch.ad_id, 'שויך לחשבונית ' + docNum + ' — החיוב הנפרד בוטל'); } catch (e) { }
+  }
+  toast('✓ שויך לחשבונית ' + docNum + ' — החיוב הכפול הוסר');
+  openCustomerCard(custId);
 }
 
 /* ביטול חיוב פתוח מהכרטסת (מנהל) — לחוב כפול או רישום שגוי. לא נוגע
