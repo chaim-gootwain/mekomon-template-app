@@ -16,8 +16,11 @@ const _invRecBusy = new Set();  // docId בטיפול כרגע — מונע לח
 /* טעינת החשבוניות שאין להן חוב + סכום מ-raw */
 async function _invRecLoad() {
   // כולל גם מסמכי תשלום (מס-קבלה / קבלה) — משלם מיידי שלא נרשם בספר החוב
-  const docs = (await db.from('documents').select('id,customer_id,doc_kind,status,doc_number,raw')
-    .neq('status', 'failed').in('doc_kind', ['proforma', 'tax_invoice', 'invoice_receipt', 'receipt'])).data || [];
+  // רק מסמכים פעילים: לא בוטל, ולא מסמך שהופקה עליו חשבונית זיכוי
+  const _all = (await db.from('documents').select('id,customer_id,doc_kind,status,doc_number,raw')
+    .in('status', ['issued', 'pending_allocation']).in('doc_kind', ['proforma', 'tax_invoice', 'invoice_receipt', 'receipt', 'credit'])).data || [];
+  const _cred = (typeof _invCreditedMap === 'function') ? _invCreditedMap(_all) : {};
+  const docs = _all.filter(d => d.doc_kind !== 'credit' && !_cred[String(d.doc_number || '').trim()]);
   const chg = (await db.from('charges').select('invoice_number,notes')).data || [];
   const pays = (await db.from('payments').select('notes')).data || [];
   // "כבר טופל" = יש חיוב או תשלום שמתייג את המסמך (מסמך תשלום שנזקף לחוב פתוח נחשב מסונכרן)

@@ -1009,8 +1009,16 @@ function _custLedgerHtml(charges, payments, ads) {
     const m = _invCh.filter(x => Math.abs(Number(x.amount) - a * _vat) < 0.05 || Math.abs(Number(x.amount) - a) < 0.01);
     return m.length === 1 ? String(m[0].invoice_number) : null; // רק התאמה חד-משמעית
   };
+  // שורת זיכוי שלילית על מסמך שמעולם לא נרשם בספר החוב — יוצרת יתרת זכות כוזבת
+  const _hasTag = (num) => (charges || []).some(x => typeof _icHasDocTag === 'function' && _icHasDocTag(x.notes, num)) ||
+    (payments || []).some(p => typeof _icHasDocTag === 'function' && _icHasDocTag(p.notes, num));
+  const _orphanCredit = c => {
+    if (!(Number(c.amount) < 0)) return null;
+    const m = String(c.description || '').match(/\(למסמך\s*([0-9A-Za-z-]+)\)/);
+    return (m && !_hasTag(m[1])) ? m[1] : null;
+  };
   const rows = [];
-  live.forEach(c => rows.push({ date: c.issued_date, type: 'charge', desc: c.description || 'חיוב', amount: Number(c.amount) || 0, inv: c.invoice_number, status: c.status, id: c.id, cid: c.customer_id, linkTo: _linkTo(c) }));
+  live.forEach(c => rows.push({ date: c.issued_date, type: 'charge', desc: c.description || 'חיוב', amount: Number(c.amount) || 0, inv: c.invoice_number, status: c.status, id: c.id, cid: c.customer_id, linkTo: _linkTo(c), orphan: _orphanCredit(c) }));
   (payments || []).forEach(p => rows.push({ date: p.paid_date, type: 'pay', desc: 'תשלום' + (PAY_METHODS[p.method] ? ' · ' + PAY_METHODS[p.method] : '') + (p.notes ? ' · ' + p.notes : ''), amount: Number(p.amount) || 0 }));
   rows.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
   if (!rows.length) return '<p class="muted">אין תנועות כספיות</p>';
@@ -1021,11 +1029,11 @@ function _custLedgerHtml(charges, payments, ads) {
     const openCharge = r.type === 'charge' && ['pending', 'invoiced', 'partial', 'overdue'].includes(r.status);
     return `<tr>
       <td style="white-space:nowrap">${heDate(r.date)}</td>
-      <td>${esc(r.desc)}${r.inv ? ` <span class="muted" dir="ltr" style="font-size:.78rem">#${esc(r.inv)}</span>` : ''}${r.type === 'charge' && r.status ? ' ' + pill('charge', r.status) : ''}${r.type === 'charge' && dupOf[r.id] ? ` <span class="pill red" title="למודעה הזו כבר הופקה חשבונית לאותו גיליון — כנראה חיוב כפול. אם כן, בטל אותו ב-✕">⚠ ייתכן כפול — כבר בחשבונית #${esc(dupOf[r.id])}</span>` : ''}</td>
+      <td>${esc(r.desc)}${r.inv ? ` <span class="muted" dir="ltr" style="font-size:.78rem">#${esc(r.inv)}</span>` : ''}${r.type === 'charge' && r.status ? ' ' + pill('charge', r.status) : ''}${r.orphan ? ` <span class="pill red" title="המסמך ${esc(r.orphan)} מעולם לא נרשם בכרטסת — אין חוב או תשלום לזכות, והשורה יוצרת יתרת זכות כוזבת">⚠ זיכוי למסמך שלא נרשם</span>` : ''}${r.type === 'charge' && dupOf[r.id] ? ` <span class="pill red" title="למודעה הזו כבר הופקה חשבונית לאותו גיליון — כנראה חיוב כפול. אם כן, בטל אותו ב-✕">⚠ ייתכן כפול — כבר בחשבונית #${esc(dupOf[r.id])}</span>` : ''}</td>
       <td style="color:#b91c1c">${r.type === 'charge' ? money(r.amount) : ''}</td>
       <td style="color:#15803d">${r.type === 'pay' ? money(r.amount) : ''}</td>
       <td><b style="color:${bal > 0.001 ? '#b91c1c' : '#15803d'}">${money(bal)}</b></td>
-      <td style="white-space:nowrap">${r.linkTo && ['admin', 'sales'].includes(profile.role) ? `<button class="btn btn-sm" title="המודעה כבר כלולה בחשבונית — החיוב הנפרד יבוטל והמודעה תסומן 'חויבה'" onclick="custAdChargeToDoc(${r.id}, ${r.cid}, '${esc(r.linkTo)}')">🔗 שייך לחשבונית ${esc(r.linkTo)}</button> ` : ''}${canCancel && openCharge ? `<button class="btn btn-sm btn-danger-ghost" title="ביטול חיוב (חוב כפול / נרשם בטעות)" onclick="custChargeCancel(${r.id}, ${r.cid})">✕</button>` : ''}</td>
+      <td style="white-space:nowrap">${r.linkTo && ['admin', 'sales'].includes(profile.role) ? `<button class="btn btn-sm" title="המודעה כבר כלולה בחשבונית — החיוב הנפרד יבוטל והמודעה תסומן 'חויבה'" onclick="custAdChargeToDoc(${r.id}, ${r.cid}, '${esc(r.linkTo)}')">🔗 שייך לחשבונית ${esc(r.linkTo)}</button> ` : ''}${canCancel && openCharge ? `<button class="btn btn-sm btn-danger-ghost" title="ביטול חיוב (חוב כפול / נרשם בטעות)" onclick="custChargeCancel(${r.id}, ${r.cid})">✕</button>` : ''}${canCancel && r.orphan ? `<button class="btn btn-sm btn-danger-ghost" title="הסרת שורת הזיכוי מהכרטסת (מסמך הזיכוי ב-EZcount נשאר)" onclick="custOrphanCreditRemove(${r.id}, ${r.cid}, '${esc(r.orphan)}')">✕ הסר</button>` : ''}</td>
     </tr>`;
   }).join('');
   return `<div class="table-wrap"><table class="data"><thead><tr><th>תאריך</th><th>תיאור</th><th>חיוב</th><th>תשלום</th><th>יתרה</th><th></th></tr></thead><tbody>${body}</tbody></table></div>`;
@@ -1053,6 +1061,24 @@ async function custAdChargeToDoc(chargeId, custId, docNum) {
     try { await addInteraction('ad', ch.ad_id, 'שויך לחשבונית ' + docNum + ' — החיוב הנפרד בוטל'); } catch (e) { }
   }
   toast('✓ שויך לחשבונית ' + docNum + ' — החיוב הכפול הוסר');
+  openCustomerCard(custId);
+}
+
+/* הסרת שורת זיכוי שלילית שנרשמה על מסמך שמעולם לא היה בכרטסת (מנהל). בודק
+   שוב מול המסד; מסמך הזיכוי ב-EZcount לא משתנה — זה תיקון רישום בלבד. */
+async function custOrphanCreditRemove(chargeId, custId, origNum) {
+  if (profile.role !== 'admin') return;
+  const ch = await run(db.from('charges').select('id,amount,description,status,notes').eq('id', chargeId).single());
+  if (!ch || !(Number(ch.amount) < 0) || ['cancelled', 'lost'].includes(ch.status)) { toast('השורה כבר לא פעילה', true); return; }
+  const anyC = ((await db.from('charges').select('id,notes').eq('customer_id', custId).ilike('notes', '%#doc:' + origNum + '%')).data || []).filter(r => _icHasDocTag(r.notes, origNum));
+  const anyP = ((await db.from('payments').select('id,notes').eq('customer_id', custId).ilike('notes', '%#doc:' + origNum + '%')).data || []).filter(r => _icHasDocTag(r.notes, origNum));
+  if (anyC.length || anyP.length) { toast('המסמך ' + origNum + ' כן רשום בכרטסת — הזיכוי תקין ולא הוסר', true); return; }
+  const pays = await run(db.from('payments').select('id').eq('charge_id', chargeId));
+  if ((pays || []).length) { toast('לשורה הזו רשומים תשלומים — לא ניתן להסיר', true); return; }
+  if (!confirm('להסיר את שורת הזיכוי ' + money(ch.amount) + ' מהכרטסת?\nהמסמך ' + origNum + ' מעולם לא נרשם בכרטסת, כך שאין מה לזכות. חשבונית הזיכוי ב-EZcount נשארת.')) return;
+  await run(db.from('charges').update({ status: 'cancelled', notes: ((ch.notes || '') + ' · הוסר — זיכוי למסמך שלא נרשם בכרטסת').trim() }).eq('id', chargeId));
+  try { await addInteraction('customer', custId, '🧹 הוסרה שורת זיכוי ' + money(ch.amount) + ' (למסמך ' + origNum + ' שלא נרשם בכרטסת)'); } catch (e) { }
+  toast('✓ שורת הזיכוי הוסרה');
   openCustomerCard(custId);
 }
 

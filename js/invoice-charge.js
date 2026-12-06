@@ -122,7 +122,17 @@ async function applyInvoiceToLedger(body, doc) {
       // שורת קיזוז שלילית נרשמת רק כשלא בוטל חוב פתוח (המקור כבר שולם, או
       // שלא סונכרן לספר) — אחרת הכרטסת תספור את ההפחתה פעמיים.
       let _creditChargeId = null;
-      if (!_origCharges.length) {
+      // המסמך המקורי מעולם לא נרשם בספר החוב (אין חיוב ואין תשלום עם התג שלו) —
+      // אין מה לזכות; שורת זיכוי שלילית רק הייתה יוצרת יתרת זכות כוזבת ללקוח
+      let _origEverInLedger = true;
+      if (body.credit_ref && !_origCharges.length) {
+        try {
+          const _anyC = ((await db.from('charges').select('id,notes').eq('customer_id', cid).ilike('notes', '%#doc:' + body.credit_ref + '%')).data || []).filter(r => _icHasDocTag(r.notes, body.credit_ref));
+          const _anyP = ((await db.from('payments').select('id,notes').eq('customer_id', cid).ilike('notes', '%#doc:' + body.credit_ref + '%')).data || []).filter(r => _icHasDocTag(r.notes, body.credit_ref));
+          _origEverInLedger = !!(_anyC.length || _anyP.length);
+        } catch (e) { }
+      }
+      if (!_origCharges.length && _origEverInLedger) {
         const _cc = await db.from('charges').insert({
           customer_id: cid, amount: -total, description: 'זיכוי/ביטול' + (docNum ? ' ' + docNum : '') + (body.credit_ref ? ' (למסמך ' + body.credit_ref + ')' : ''),
           issued_date: _iDate, due_date: today(), status: 'paid',

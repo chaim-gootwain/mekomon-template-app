@@ -49,14 +49,39 @@ function invEnsureStyles() {
   document.head.appendChild(s);
 }
 
+/* מסמכים שזוכו: מספר מסמך מקורי → מספר חשבונית הזיכוי. מזוהה מהערת הזיכוי
+   ("זיכוי למסמך N") או משורת הפריט ("ביטול / זיכוי — … N") שנשמרו ב-raw._sent */
+function _invCreditedMap(docs) {
+  const map = {};
+  (docs || []).forEach(d => {
+    if (d.doc_kind !== 'credit' || d.status !== 'issued') return;
+    const sent = (d.raw && d.raw._sent) || {};
+    let m = String(sent.comment || '').match(/זיכוי למסמך\s*([0-9A-Za-z-]+)/);
+    if (!m) { const it = (sent.items || [])[0]; m = String((it && it.details) || '').match(/ביטול \/ זיכוי —.*?\s([0-9]+)\s*$/); }
+    if (m) map[m[1]] = String(d.doc_number || '');
+  });
+  return map;
+}
+
 async function loadCustomerDocs(cid) {
   try {
     const { data } = await db.from('documents').select('*').eq('customer_id', cid).order('created_at', { ascending: false });
     const docs = data || [];
+    // מסמך שהופקה עליו חשבונית זיכוי — מוצג כ"בוטל" (ומתוקן במסד, למסמכים שזוכו לפני התיקון)
+    try {
+      const cred = _invCreditedMap(docs);
+      for (const d of docs) {
+        const by = cred[String(d.doc_number || '').trim()];
+        if (!by || d.doc_kind === 'credit') continue;
+        d._creditedBy = by;
+        if (d.status === 'issued') { d.status = 'cancelled'; db.from('documents').update({ status: 'cancelled' }).eq('id', d.id).then(() => { }); }
+      }
+    } catch (e) { }
     // חשבון עסקה / חשבונית מס שהופקו בלי רשומת חוב (סנכרון שנכשל) — מסומנים בכרטיס עם כפתור השלמה
     try {
       if (docs.some(d => d.status === 'issued' && ['proforma', 'tax_invoice'].includes(d.doc_kind)) && typeof _icHasDocTag === 'function') {
-        const chg = (await db.from('charges').select('invoice_number,notes').eq('customer_id', cid)).data || [];
+        // רק חיובים חיים — חוב שבוטל לא נחשב "נרשם"
+        const chg = ((await db.from('charges').select('invoice_number,notes,status').eq('customer_id', cid)).data || []).filter(c => !['cancelled', 'lost'].includes(c.status));
         const pays = (await db.from('payments').select('notes').eq('customer_id', cid)).data || [];
         docs.forEach(d => {
           const num = String(d.doc_number || '').trim();
@@ -121,7 +146,7 @@ function invPanelHtml(cust, docs, issMap) {
       <td dir="ltr">${esc(d.doc_number) || '—'}</td>
       <td>${heDate(d.created_at)}</td>
       <td>${_invDocGross(d) > 0 ? money(_invDocGross(d)) : (d.total != null ? money(d.total) : '—')}${d._noLedger ? `<div style="font-size:.72rem;color:var(--danger,#c0392b);margin-top:2px">⚠ לא נרשם בחוב</div>` : ''}</td>
-      <td>${invStatusPill(d.status)}</td>
+      <td>${invStatusPill(d.status)}${d._creditedBy ? `<div style="font-size:.72rem;color:var(--muted);margin-top:2px">זיכוי ${esc(d._creditedBy)}</div>` : ''}</td>
       <td>${d.pdf_url ? `<a class="btn btn-sm btn-ghost" href="${esc(d.pdf_url)}" target="_blank" rel="noopener">PDF</a>` : ''}
           ${d._noLedger ? `<button class="btn btn-sm" style="background:#d35400;color:#fff" onclick="invDocToLedger(${d.id})" title="המסמך הופק אבל החוב לא נרשם — יוצר חוב פתוח בכרטסת">📌 רשום בחוב</button>` : ''}
           ${d.status === 'issued' && ['proforma', 'tax_invoice'].includes(d.doc_kind) && ((d.raw && d.raw.doc_uuid) || d.doc_uuid)
@@ -564,6 +589,8 @@ async function invCredit(docId) {
   }
   const r = await invCall(body);
   if (r && r.ok) {
+    // המסמך המקורי בוטל בזיכוי — מסומן "בוטל" (בלי כפתורי ביטול/קבלה, ולא נספר בהשלמת חוב)
+    try { await db.from('documents').update({ status: 'cancelled' }).eq('id', d.id); } catch (e) { }
     let _nAds = 0; try { _nAds = await invRevertDocAds(d); } catch (e) { console.error('revert ads', e); }
     if (_nAds) {
       try { await addInteraction('customer', d.customer_id, '↩️ זיכוי למסמך ' + num + ' — ' + _nAds + ' מודעות הוחזרו לשלב הקודם'); } catch (e) { }
