@@ -832,7 +832,26 @@ async function invFixedNoteEdit(cid) {
   if (typeof openCustomerCard === 'function') openCustomerCard(cid);
 }
 
+/* נעילת transaction_id בזמן הפקה — EZcount מחזיר שגיאה 3.1 ומזהיר מחסימה (DOS)
+   כששולחים אותו transaction_id במקביל (למשל לחיצה כפולה על "הפק ושלח", או הפקה
+   אוטומטית שרצה בזמן הפקה ידנית). בקשה שנייה עם אותו מזהה נעצרת כאן ולא נשלחת. */
+const _invTxnBusy = new Set();
+function invTxnLock(txn) {
+  if (!txn) return true;
+  const k = String(txn);
+  if (_invTxnBusy.has(k)) return false;
+  _invTxnBusy.add(k);
+  return true;
+}
+function invTxnUnlock(txn) { if (txn) _invTxnBusy.delete(String(txn)); }
+const INV_TXN_BUSY_MSG = 'המסמך הזה כבר בהפקה — המתן לסיום (לא נשלח שוב)';
+
 async function invCall(body, opts = {}) {
+  const _lockTxn = body && body.transaction_id;
+  if (!invTxnLock(_lockTxn)) { toast(INV_TXN_BUSY_MSG, true); return { ok: false, error: INV_TXN_BUSY_MSG }; }
+  try { return await _invCallInner(body, opts); } finally { invTxnUnlock(_lockTxn); }
+}
+async function _invCallInner(body, opts = {}) {
   // סוכן: חשבון עסקה / חשבונית מס עוברים לאישור מנהל (לא מופקים ישירות)
   if (invNeedsApproval(body)) return invApprovalSubmit(body, opts.src);
   toast('מפיק מסמך...');
