@@ -652,7 +652,10 @@ function custAdsGroupedHtml(ads, custId) {
       const ed = (canEdit && typeof adEdit === 'function')
         ? `<button class="cc-ab-edbtn" title="עריכת המודעה (מחיר, גודל, תיאור)" onclick="event.stopPropagation(); adEdit(${a.id}, function(){ openCustomerCard(${custId}); })">✎</button>`
         : '';
-      return `<div class="cc-ab-ad${off}">${stat}<span class="cc-ab-nm">${esc(label) || esc(a.title) || '—'}</span><span class="cc-ab-pr">${money(a.price - a.discount)}</span>${ed}${inv}</div>`;
+      // פורסמה ועדיין לא הופקה עליה חשבונית — שלא תישכח
+      const unbilled = a.status === 'published' && !['invoiced', 'paid'].includes(a.deal_stage) && (Number(a.price) - Number(a.discount || 0)) > 0
+        ? ' <span class="pill red" style="font-size:.68rem" title="המודעה פורסמה ועוד לא הופקה עליה חשבונית">⚠ פורסמה ולא חויבה</span>' : '';
+      return `<div class="cc-ab-ad${off}">${stat}<span class="cc-ab-nm">${esc(label) || esc(a.title) || '—'}${unbilled}</span><span class="cc-ab-pr">${money(a.price - a.discount)}</span>${ed}${inv}</div>`;
     }).join('');
     return `<div class="cc-ab-grp${hid}">${head}${rows}</div>`;
   }).join('');
@@ -660,7 +663,9 @@ function custAdsGroupedHtml(ads, custId) {
   // שורת הסיכום בקוביה הסגורה: הגיליון האחרון שבו פורסם (הסכום ומספר הגיליונות כבר מופיעים בכרטיסים למעלה)
   const lastKey = keys.find(k => k && groups[k].some(a => !['cancelled', 'rejected'].includes(a.status)));
   const lastIss = lastKey ? (cache.issues || []).find(i => i.id === lastKey) : null;
-  const sumTxt = lastIss ? `אחרונה: גיליון ${esc(String(lastIss.issue_number))}${lastIss.publish_date ? ' · ' + heDate(lastIss.publish_date) : ''}` : `${keys.length} גיליונות · סה"כ <b>${money(total)}</b>`;
+  const _unb = liveAll.filter(a => a.status === 'published' && !['invoiced', 'paid'].includes(a.deal_stage) && (Number(a.price) - Number(a.discount || 0)) > 0).length;
+  const sumTxt0 = lastIss ? `אחרונה: גיליון ${esc(String(lastIss.issue_number))}${lastIss.publish_date ? ' · ' + heDate(lastIss.publish_date) : ''}` : `${keys.length} גיליונות · סה"כ <b>${money(total)}</b>`;
+  const sumTxt = sumTxt0 + (_unb ? ` · <span style="color:var(--danger,#c0392b);font-weight:700">⚠ ${_unb} פורסמו ולא חויבו</span>` : '');
   return `<div class="cc-adsbox" id="ccAdsBox">
     ${hd(`<span class="cc-ab-cnt">${liveAll.length}</span>`)}
     <div class="cc-ab-sum">${sumTxt}</div>
@@ -1006,7 +1011,17 @@ function _custLedgerHtml(charges, payments, ads) {
     if (!c.ad_id || !['pending', 'overdue'].includes(c.status)) return null;
     if (dupOf[c.id] && dupOf[c.id] !== '—') return dupOf[c.id];
     const a = Number(c.amount) || 0; if (!(a > 0)) return null;
-    const m = _invCh.filter(x => Math.abs(Number(x.amount) - a * _vat) < 0.05 || Math.abs(Number(x.amount) - a) < 0.01);
+    // חשבונית שמשויכת לגיליון ("גיליון 314") — רק מודעה מאותו גיליון; התאמת סכום לבדה
+    // אינה ראיה (לקוח קבוע באותו מחיר = שני פרסומים אמיתיים באותו סכום)
+    const _ad = (ads || []).find(x => x.id === c.ad_id);
+    const _adIss = _ad && (cache.issues || []).find(i => i.id === _ad.issue_id);
+    const _issOk = x => {
+      const mm = String(x.description || '').match(/גיליון\s*([\d,\s-]+)/);
+      if (!mm) return true;
+      const nums = mm[1].split(/[,\s-]+/).filter(Boolean);
+      return !!_adIss && nums.includes(String(_adIss.issue_number));
+    };
+    const m = _invCh.filter(x => (Math.abs(Number(x.amount) - a * _vat) < 0.05 || Math.abs(Number(x.amount) - a) < 0.01) && _issOk(x));
     return m.length === 1 ? String(m[0].invoice_number) : null; // רק התאמה חד-משמעית
   };
   // שורת זיכוי שלילית על מסמך שמעולם לא נרשם בספר החוב — יוצרת יתרת זכות כוזבת
