@@ -1015,15 +1015,18 @@ async function invIssueFromAd(adId) {
    סוכן (role 'sales') שמפיק חשבון עסקה / חשבונית מס — מכל מסך — לא מפיק
    ישירות: הבקשה נשמרת ב-invoice_requests (status 'pending_approval',
    final_fields = גוף ההפקה המלא). המנהל מאשר → invCall מהחשבון שלו (כולל
-   רישום החוב והחלפת חיובי המודעות), או דוחה עם סיבה. קבלות ומס-קבלה — כרגיל.
+   רישום החוב והחלפת חיובי המודעות), או דוחה עם סיבה. מ-7.12.2026 גם קבלה
+   ומס-קבלה עוברים לאישור (לסוכן אין הרשאה לרשום תשלום בכרטסת).
    דורש מיגרציה 2026-12-07_invoice_approval.sql.
    ============================================================ */
-const INV_APPROVAL_KINDS = ['proforma', 'tax_invoice'];
+const INV_APPROVAL_KINDS = ['proforma', 'tax_invoice', 'invoice_receipt', 'receipt'];
 function invNeedsApproval(body) {
   return typeof profile !== 'undefined' && profile && profile.role === 'sales' && body && INV_APPROVAL_KINDS.includes(body.doc_kind);
 }
 /* סכום המסמך לתצוגה (כולל מע"מ) מתוך שורות הגוף */
 function _invApprTotal(body) {
+  // מסמך תשלום: הסכום שהתקבל (ברוטו) — בקבלה אין שורות פריט
+  if (body.payment && Number(body.payment.sum) > 0) return Math.round(Number(body.payment.sum) * 100) / 100;
   let base = 0; (body.items || []).forEach(it => base += (Number(it.amount) || 1) * (Number(it.price) || 0));
   return Math.round((body.vat_included ? base : base * (1 + _invVatRate())) * 100) / 100;
 }
@@ -1040,7 +1043,7 @@ async function invApprovalSubmit(body, src) {
     return { ok: false, error: error.message };
   }
   try { await addInteraction('customer', body.customer_id, '📨 נשלח לאישור מנהל: ' + text); } catch (e) { }
-  toast('📨 נשלח לאישור מנהל — ' + text + '. החשבונית תופק אחרי האישור');
+  toast('📨 נשלח לאישור מנהל — ' + text + '. המסמך יופק אחרי האישור');
   return { ok: false, pending_approval: true };
 }
 
@@ -1055,7 +1058,7 @@ async function invApprovalsOpen() {
   const who = uid => { const a = (cache.agents || []).find(x => x.profile_id === uid); return a ? a.name : 'סוכן'; };
   document.getElementById('viewModal').innerHTML = `
     <h3>📨 חשבוניות ממתינות לאישור</h3>
-    <p class="muted" style="font-size:.85rem">חשבון עסקה / חשבונית מס שסוכנים ביקשו להפיק. אישור — המסמך מופק מהחשבון שלך (כולל רישום החוב).</p>
+    <p class="muted" style="font-size:.85rem">מסמכים שסוכנים ביקשו להפיק (חשבון עסקה, חשבונית מס, קבלה, מס-קבלה). אישור — המסמך מופק מהחשבון שלך, כולל הרישום בכרטסת.</p>
     ${reqs.length ? reqs.map(r => {
       const b = r.final_fields || {};
       const lines = (b.items || []).filter(it => Number(it.price) > 0).map(it => `<div>• ${esc(it.details)} — ${Number(it.amount) || 1} × ${money(it.price)}</div>`).join('');
@@ -1066,6 +1069,7 @@ async function invApprovalsOpen() {
         </div>
         <div class="muted" style="font-size:.8rem;margin:2px 0 6px">ביקש/ה: ${esc(who(r.user_id))} · ${heDateTime(r.created_at)}${b.doc_date ? ' · תאריך המסמך: ' + esc(b.doc_date) : ''}</div>
         <div style="font-size:.85rem">${lines || '<span class="muted">אין שורות</span>'}</div>
+        ${b.payment ? `<div style="font-size:.85rem;margin-top:4px">💰 תשלום: ${money(b.payment.sum)} · ${esc((typeof INV_PAY_METHODS !== 'undefined' && (INV_PAY_METHODS.find(m => m.v === b.payment.method) || {}).t) || b.payment.method || '')}${b.payment.check_number ? ' · צ׳ק ' + esc(b.payment.check_number) + (b.payment.bank_name ? ' (' + esc(b.payment.bank_name) + ')' : '') : ''}${b.parent ? ' · משויך למסמך מקור' : ''}</div>` : ''}
         ${b.comment ? `<div class="muted" style="font-size:.8rem;margin-top:4px">הערה: ${esc(b.comment)}</div>` : ''}
         <div class="m-actions" style="margin-top:8px">
           <button class="btn" onclick="invApprovalApprove(${r.id})">✅ אשר והפק</button>
