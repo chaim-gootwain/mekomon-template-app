@@ -548,10 +548,12 @@ async function invSubmit() {
   if (_onDone) { try { await _onDone(); } catch (e) { console.error('invoice onDone', e); } }
 }
 
-async function invCredit(docId) {
+async function invCredit(docId, opts = {}) {
   const { data: d } = await db.from('documents').select('*').eq('id', docId).single();
   if (!d) return;
   const num = String(d.doc_number || '').trim();
+  // סוכן: ביטול / זיכוי עובר לאישור מנהל (כמו ההפקה עצמה)
+  if (typeof profile !== 'undefined' && profile.role === 'sales' && !opts.approved) { await invApprovalSubmitCancel(d); return; }
   // חשבון עסקה אינו מסמך מס — ביטול פנימי בלבד (בלי חשבונית זיכוי שמזכה מע"מ)
   // מה יקרה למודעות — מוצג בחלון האישור, לפני שמשהו משתנה
   let _adsNote = ''; try { _adsNote = await invDocAdsPreview(d); } catch (e) { }
@@ -1025,6 +1027,7 @@ function invNeedsApproval(body) {
 }
 /* סכום המסמך לתצוגה (כולל מע"מ) מתוך שורות הגוף */
 function _invApprTotal(body) {
+  if (body.action === 'cancel') return Number(body.total) || 0;
   // מסמך תשלום: הסכום שהתקבל (ברוטו) — בקבלה אין שורות פריט
   if (body.payment && Number(body.payment.sum) > 0) return Math.round(Number(body.payment.sum) * 100) / 100;
   let base = 0; (body.items || []).forEach(it => base += (Number(it.amount) || 1) * (Number(it.price) || 0));
@@ -1047,6 +1050,25 @@ async function invApprovalSubmit(body, src) {
   return { ok: false, pending_approval: true };
 }
 
+/* בקשת ביטול של סוכן: final_fields = { action:'cancel', doc_id, ... } */
+async function invApprovalSubmitCancel(d) {
+  const num = String(d.doc_number || '').trim();
+  const kindHe = DOC_KIND_HE[d.doc_kind] || 'מסמך';
+  const gross = (typeof _invDocGross === 'function') ? _invDocGross(d) : (Number(d.total) || 0);
+  const why = prompt('בקשה לביטול ' + kindHe + ' ' + num + ' — הבקשה תעבור לאישור מנהל.\nסיבת הביטול:', '');
+  if (why === null) return;
+  const custName = nameOf('customers', d.customer_id) || ('לקוח #' + d.customer_id);
+  const text = 'ביטול ' + kindHe + ' ' + num + ' ל' + custName + (gross ? ' — ' + money(gross) : '');
+  const { error } = await db.from('invoice_requests').insert({
+    user_id: profile.id, raw_text: text, status: 'pending_approval',
+    final_fields: { action: 'cancel', doc_id: d.id, customer_id: d.customer_id, doc_kind: d.doc_kind, doc_number: num, total: gross, reason: (why || '').trim().slice(0, 300) },
+    parsed_json: { approval: true, src: 'cancel', customer_id: d.customer_id, total: gross },
+  });
+  if (error) { toast('שליחת הבקשה לאישור נכשלה: ' + error.message, true); return; }
+  try { await addInteraction('customer', d.customer_id, '📨 נשלחה לאישור מנהל בקשה ל' + text + (why ? ' (' + why + ')' : '')); } catch (e) { }
+  toast('📨 בקשת הביטול נשלחה לאישור מנהל');
+}
+
 async function invApprovalsLoad() {
   const { data, error } = await db.from('invoice_requests').select('*').eq('status', 'pending_approval').order('created_at', { ascending: true });
   return error ? [] : (data || []);
@@ -1061,6 +1083,19 @@ async function invApprovalsOpen() {
     <p class="muted" style="font-size:.85rem">מסמכים שסוכנים ביקשו להפיק (חשבון עסקה, חשבונית מס, קבלה, מס-קבלה). אישור — המסמך מופק מהחשבון שלך, כולל הרישום בכרטסת.</p>
     ${reqs.length ? reqs.map(r => {
       const b = r.final_fields || {};
+      if (b.action === 'cancel') return `<div class="card" style="padding:12px;margin:10px 0;border-right:4px solid var(--danger,#c0392b)">
+        <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <b>🚫 ביטול ${esc(DOC_KIND_HE[b.doc_kind] || 'מסמך')} ${esc(b.doc_number || '')} · ${esc(nameOf('customers', b.customer_id) || '')}</b>
+          <b>${b.total ? money(b.total) : ''}</b>
+        </div>
+        <div class="muted" style="font-size:.8rem;margin:2px 0 6px">ביקש/ה: ${esc(who(r.user_id))} · ${heDateTime(r.created_at)}</div>
+        ${b.reason ? `<div style="font-size:.85rem">סיבה: ${esc(b.reason)}</div>` : ''}
+        <div class="muted" style="font-size:.78rem;margin-top:4px">${b.doc_kind === 'proforma' ? 'חשבון עסקה — ביטול פנימי (החוב מוסר)' : 'מסמך מס — תופק חשבונית זיכוי'}</div>
+        <div class="m-actions" style="margin-top:8px">
+          <button class="btn" onclick="invApprovalApprove(${r.id})">✅ אשר ובטל</button>
+          <button class="btn btn-ghost" onclick="invApprovalReject(${r.id})">✕ דחה</button>
+          <button class="btn btn-ghost" onclick="openCustomerCard(${Number(b.customer_id)})">כרטיס לקוח</button>
+        </div></div>`;
       const lines = (b.items || []).filter(it => Number(it.price) > 0).map(it => `<div>• ${esc(it.details)} — ${Number(it.amount) || 1} × ${money(it.price)}</div>`).join('');
       return `<div class="card" style="padding:12px;margin:10px 0">
         <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
@@ -1088,6 +1123,20 @@ async function invApprovalApprove(reqId) {
     const r = ((await db.from('invoice_requests').select('*').eq('id', reqId).limit(1)).data || [])[0];
     if (!r || r.status !== 'pending_approval') { toast('הבקשה כבר טופלה', true); invApprovalsOpen(); return; }
     const body = Object.assign({}, r.final_fields || {});
+    if (body.action === 'cancel') {
+      // ביטול: invCredit מבקש אישור משלו ומבצע; מצליח = המסמך מסומן "בוטל"
+      const { data: lock } = await db.from('invoice_requests').update({ status: 'draft' }).eq('id', reqId).eq('status', 'pending_approval').select('id');
+      if (!lock || !lock.length) { toast('הבקשה כבר טופלה', true); invApprovalsOpen(); return; }
+      await invCredit(Number(body.doc_id), { approved: true });
+      const doc = ((await db.from('documents').select('status').eq('id', Number(body.doc_id)).limit(1)).data || [])[0];
+      if (doc && doc.status === 'cancelled') {
+        await db.from('invoice_requests').update({ status: 'issued', error_message: null }).eq('id', reqId);
+        try { await addInteraction('customer', body.customer_id, '✅ אושר ביטול ' + (DOC_KIND_HE[body.doc_kind] || '') + ' ' + (body.doc_number || '') + ' (בקשת סוכן)'); } catch (e) { }
+      } else {
+        await db.from('invoice_requests').update({ status: 'pending_approval' }).eq('id', reqId);
+      }
+      return;
+    }
     if (!confirm('להפיק ' + (DOC_KIND_HE[body.doc_kind] || 'חשבונית') + ' ל' + (nameOf('customers', body.customer_id) || 'לקוח') + ' על ' + money(_invApprTotal(body)) + '?')) return;
     // נעילה: מסמנים "בטיפול" לפני ההפקה — אישור כפול (שני מכשירים) לא יפיק פעמיים
     const { data: lock } = await db.from('invoice_requests').update({ status: 'draft' }).eq('id', reqId).eq('status', 'pending_approval').select('id');
