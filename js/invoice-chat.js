@@ -76,6 +76,11 @@ function invChatEnsureStyles() {
 async function invChatFn(name, body) {
   try {
     // מזהה עסקה של מסמך שבוטל — הפקה מחדש מקבלת מזהה חדש (invFreshTxn, invoices.js)
+    // סוכן: חשבון עסקה / חשבונית מס עוברים לאישור מנהל (invoices.js)
+    if (name === 'ezcount-doc' && body && typeof invNeedsApproval === 'function' && invNeedsApproval(body)) {
+      const a = await invApprovalSubmit(body, 'chat');
+      return a.pending_approval ? { pendingApproval: true, errMsg: '📨 נשלח לאישור מנהל — המסמך יופק אחרי האישור' } : { errMsg: a.error || 'שליחה לאישור נכשלה' };
+    }
     if (name === 'ezcount-doc' && body && body.transaction_id && typeof invFreshTxn === 'function') body.transaction_id = await invFreshTxn(body.transaction_id);
     const { data, error } = await db.functions.invoke(name, { body });
     if (error) {
@@ -585,6 +590,11 @@ async function invChatApprove() {
     icSayErr('ממתין למספר הקצאה מרשות המסים — בדוק ב-EZcount והשלם ידנית.');
     return;
   }
+  if (r.pendingApproval) {
+    if (btn) { btn.disabled = true; btn.textContent = '📨 נשלח לאישור'; }
+    icSayOk('📨 <b>נשלח לאישור מנהל</b> — המסמך יופק אחרי שהמנהל יאשר אותו.');
+    return;
+  }
   if (r.errMsg || !r.data || !r.data.ok || !doc) {
     if (btn) { btn.disabled = false; btn.textContent = '✅ אשר והפק'; }
     if (_icState.reqId) db.from('invoice_requests').update({ status: 'error', error_message: String(r.errMsg || 'שגיאה').slice(0, 300), final_fields: body }).eq('id', _icState.reqId).then(() => { });
@@ -859,6 +869,11 @@ async function invChatPayApprove() {
     icSayErr('ממתין למספר הקצאה מרשות המסים — בדוק ב-EZcount והשלם ידנית.');
     return;
   }
+  if (r.pendingApproval) {
+    if (btn) { btn.disabled = true; btn.textContent = '📨 נשלח לאישור'; }
+    icSayOk('📨 <b>נשלח לאישור מנהל</b> — המסמך יופק אחרי שהמנהל יאשר אותו.');
+    return;
+  }
   if (r.errMsg || !r.data || !r.data.ok || !doc) {
     if (btn) { btn.disabled = false; btn.textContent = '✅ אשר והפק מס-קבלה'; }
     if (_icState.reqId) db.from('invoice_requests').update({ status: 'error', error_message: String(r.errMsg || 'שגיאה').slice(0, 300), final_fields: body }).eq('id', _icState.reqId).then(() => { });
@@ -1118,19 +1133,23 @@ async function invChatNewDealApprove() {
       };
       const r = await invChatFn('ezcount-doc', body);
       const doc = r.data && r.data.document;
-      if (r.errMsg || !r.data || !r.data.ok || !doc) {
-        if (_icState.reqId) db.from('invoice_requests').update({ status: 'error', error_message: String(r.errMsg || 'שגיאה').slice(0, 300), final_fields: body }).eq('id', _icState.reqId).then(() => { });
-        icSayErr('הוקמו: ' + (done.join(', ') || '—') + '. אבל הפקת חשבון העסקה נכשלה: ' + esc(r.errMsg || 'שגיאה') + ' (החוזה/המודעות כבר נוצרו ולא ייווצרו שוב — לחיצה נוספת על "אשר והקם" תנסה להפיק רק את חשבון העסקה; לחלופין אפשר להפיק אותו ידנית מכרטיס הלקוח).');
-        if (btn) { btn.disabled = false; btn.textContent = '🔁 נסה שוב חשבון עסקה'; }
-        return;
+      if (r.pendingApproval) {
+        done.push('חשבון עסקה — נשלח לאישור מנהל');
+      } else {
+        if (r.errMsg || !r.data || !r.data.ok || !doc) {
+          if (_icState.reqId) db.from('invoice_requests').update({ status: 'error', error_message: String(r.errMsg || 'שגיאה').slice(0, 300), final_fields: body }).eq('id', _icState.reqId).then(() => { });
+          icSayErr('הוקמו: ' + (done.join(', ') || '—') + '. אבל הפקת חשבון העסקה נכשלה: ' + esc(r.errMsg || 'שגיאה') + ' (החוזה/המודעות כבר נוצרו ולא ייווצרו שוב — לחיצה נוספת על "אשר והקם" תנסה להפיק רק את חשבון העסקה; לחלופין אפשר להפיק אותו ידנית מכרטיס הלקוח).');
+          if (btn) { btn.disabled = false; btn.textContent = '🔁 נסה שוב חשבון עסקה'; }
+          return;
+        }
+        docNum = doc.doc_number; pdfUrl = doc.pdf_url;
+        if (_icState.reqId) db.from('invoice_requests').update({ status: 'issued', icount_doc_number: docNum ? String(docNum) : null, icount_doc_url: pdfUrl || null, final_fields: body, error_message: null }).eq('id', _icState.reqId).then(() => { });
+        if (typeof applyInvoiceToLedger === 'function') { try { await applyInvoiceToLedger(body, doc); } catch (e) { console.error('ledger', e); toast('⚠ שגיאה בסנכרון ספר החוב — בדוק כרטסת הלקוח ידנית', true); } }
+        // העסקה חויבה מראש: הדגל על החוזה + סימון המודעות שנוצרו כ"חויבו"
+        // (דרך invLinkAdsToDoc — הקישור נשמר על המסמך, וביטולו מחזיר את החוזה והמודעות)
+        if (contractId && typeof invLinkAdsToDoc === 'function') { try { await invLinkAdsToDoc(doc, [], contractId); } catch (e) { console.error('mark prepaid', e); } }
+        done.push('חשבון עסקה' + (docNum ? ' #' + docNum : ''));
       }
-      docNum = doc.doc_number; pdfUrl = doc.pdf_url;
-      if (_icState.reqId) db.from('invoice_requests').update({ status: 'issued', icount_doc_number: docNum ? String(docNum) : null, icount_doc_url: pdfUrl || null, final_fields: body, error_message: null }).eq('id', _icState.reqId).then(() => { });
-      if (typeof applyInvoiceToLedger === 'function') { try { await applyInvoiceToLedger(body, doc); } catch (e) { console.error('ledger', e); toast('⚠ שגיאה בסנכרון ספר החוב — בדוק כרטסת הלקוח ידנית', true); } }
-      // העסקה חויבה מראש: הדגל על החוזה + סימון המודעות שנוצרו כ"חויבו"
-      // (דרך invLinkAdsToDoc — הקישור נשמר על המסמך, וביטולו מחזיר את החוזה והמודעות)
-      if (contractId && typeof invLinkAdsToDoc === 'function') { try { await invLinkAdsToDoc(doc, [], contractId); } catch (e) { console.error('mark prepaid', e); } }
-      done.push('חשבון עסקה' + (docNum ? ' #' + docNum : ''));
     }
     // רישום בציר הזמן של הלקוח (כמו בהזנת גיליון) — לא קריטי
     if (typeof addInteraction === 'function') {

@@ -82,6 +82,7 @@ setTimeout(() => {
 }, 2500);
 setTimeout(async () => {
   try { if (typeof pdfImportCheckPending === 'function' && await pdfImportCheckPending()) return; } catch (e) { }
+  try { if (typeof invApprovalsCheckPending === 'function' && await invApprovalsCheckPending()) return; } catch (e) { }
   try { if (typeof invReconcileCheckPending === 'function' && await invReconcileCheckPending()) return; } catch (e) { }
   try { if (typeof pipCheckPending === 'function' && await pipCheckPending()) return; } catch (e) { }
   try { if (typeof subMaybeReminder === 'function' && await subMaybeReminder()) return; } catch (e) { }

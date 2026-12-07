@@ -833,6 +833,8 @@ async function invFixedNoteEdit(cid) {
 }
 
 async function invCall(body, opts = {}) {
+  // סוכן: חשבון עסקה / חשבונית מס עוברים לאישור מנהל (לא מופקים ישירות)
+  if (invNeedsApproval(body)) return invApprovalSubmit(body, opts.src);
   toast('מפיק מסמך...');
   try {
     if (body.transaction_id) body.transaction_id = await invFreshTxn(body.transaction_id);
@@ -1005,4 +1007,119 @@ async function invIssueFromAd(adId) {
     if (_ct) label = 'משויך לחוזה #' + _ct.id + (typeof nameOf === 'function' ? ' — ' + (nameOf('priceList', _ct.price_item_id) || '') : '');
   }
   await invIssueFromAds(cust, [a], label);
+}
+
+/* ============================================================
+   אישור מנהל לחשבוניות של סוכן (2026-12-07)
+   ------------------------------------------------------------
+   סוכן (role 'sales') שמפיק חשבון עסקה / חשבונית מס — מכל מסך — לא מפיק
+   ישירות: הבקשה נשמרת ב-invoice_requests (status 'pending_approval',
+   final_fields = גוף ההפקה המלא). המנהל מאשר → invCall מהחשבון שלו (כולל
+   רישום החוב והחלפת חיובי המודעות), או דוחה עם סיבה. קבלות ומס-קבלה — כרגיל.
+   דורש מיגרציה 2026-12-07_invoice_approval.sql.
+   ============================================================ */
+const INV_APPROVAL_KINDS = ['proforma', 'tax_invoice'];
+function invNeedsApproval(body) {
+  return typeof profile !== 'undefined' && profile && profile.role === 'sales' && body && INV_APPROVAL_KINDS.includes(body.doc_kind);
+}
+/* סכום המסמך לתצוגה (כולל מע"מ) מתוך שורות הגוף */
+function _invApprTotal(body) {
+  let base = 0; (body.items || []).forEach(it => base += (Number(it.amount) || 1) * (Number(it.price) || 0));
+  return Math.round((body.vat_included ? base : base * (1 + _invVatRate())) * 100) / 100;
+}
+async function invApprovalSubmit(body, src) {
+  const custName = nameOf('customers', body.customer_id) || ('לקוח #' + body.customer_id);
+  const total = _invApprTotal(body);
+  const text = (DOC_KIND_HE[body.doc_kind] || 'חשבונית') + ' ל' + custName + ' — ' + money(total);
+  const { error } = await db.from('invoice_requests').insert({
+    user_id: profile.id, raw_text: text, status: 'pending_approval', final_fields: body,
+    parsed_json: { approval: true, src: src || 'card', customer_id: body.customer_id, total },
+  });
+  if (error) {
+    toast('שליחה לאישור נכשלה' + (/check constraint/i.test(error.message || '') ? ' — צריך להריץ את מיגרציית 2026-12-07_invoice_approval' : ': ' + error.message), true);
+    return { ok: false, error: error.message };
+  }
+  try { await addInteraction('customer', body.customer_id, '📨 נשלח לאישור מנהל: ' + text); } catch (e) { }
+  toast('📨 נשלח לאישור מנהל — ' + text + '. החשבונית תופק אחרי האישור');
+  return { ok: false, pending_approval: true };
+}
+
+async function invApprovalsLoad() {
+  const { data, error } = await db.from('invoice_requests').select('*').eq('status', 'pending_approval').order('created_at', { ascending: true });
+  return error ? [] : (data || []);
+}
+/* חלון האישור למנהל */
+async function invApprovalsOpen() {
+  if (profile.role !== 'admin') return;
+  const reqs = await invApprovalsLoad();
+  const who = uid => { const a = (cache.agents || []).find(x => x.profile_id === uid); return a ? a.name : 'סוכן'; };
+  document.getElementById('viewModal').innerHTML = `
+    <h3>📨 חשבוניות ממתינות לאישור</h3>
+    <p class="muted" style="font-size:.85rem">חשבון עסקה / חשבונית מס שסוכנים ביקשו להפיק. אישור — המסמך מופק מהחשבון שלך (כולל רישום החוב).</p>
+    ${reqs.length ? reqs.map(r => {
+      const b = r.final_fields || {};
+      const lines = (b.items || []).filter(it => Number(it.price) > 0).map(it => `<div>• ${esc(it.details)} — ${Number(it.amount) || 1} × ${money(it.price)}</div>`).join('');
+      return `<div class="card" style="padding:12px;margin:10px 0">
+        <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <b>${esc(DOC_KIND_HE[b.doc_kind] || 'חשבונית')} · ${esc(nameOf('customers', b.customer_id) || '')}</b>
+          <b>${money(_invApprTotal(b))} <span class="muted" style="font-weight:400;font-size:.8rem">(כולל מע"מ)</span></b>
+        </div>
+        <div class="muted" style="font-size:.8rem;margin:2px 0 6px">ביקש/ה: ${esc(who(r.user_id))} · ${heDateTime(r.created_at)}${b.doc_date ? ' · תאריך המסמך: ' + esc(b.doc_date) : ''}</div>
+        <div style="font-size:.85rem">${lines || '<span class="muted">אין שורות</span>'}</div>
+        ${b.comment ? `<div class="muted" style="font-size:.8rem;margin-top:4px">הערה: ${esc(b.comment)}</div>` : ''}
+        <div class="m-actions" style="margin-top:8px">
+          <button class="btn" onclick="invApprovalApprove(${r.id})">✅ אשר והפק</button>
+          <button class="btn btn-ghost" onclick="invApprovalReject(${r.id})">✕ דחה</button>
+          <button class="btn btn-ghost" onclick="openCustomerCard(${Number(b.customer_id)})">כרטיס לקוח</button>
+        </div></div>`;
+    }).join('') : '<div class="empty" style="margin-top:12px">✓ אין חשבוניות ממתינות לאישור</div>'}
+    <div class="m-actions" style="margin-top:12px"><button class="btn btn-ghost" onclick="document.getElementById('viewBack').classList.remove('open')">סגירה</button></div>`;
+  document.getElementById('viewBack').classList.add('open');
+}
+const _invApprBusy = new Set();
+async function invApprovalApprove(reqId) {
+  if (profile.role !== 'admin' || _invApprBusy.has(reqId)) return;
+  _invApprBusy.add(reqId);
+  try {
+    const r = ((await db.from('invoice_requests').select('*').eq('id', reqId).limit(1)).data || [])[0];
+    if (!r || r.status !== 'pending_approval') { toast('הבקשה כבר טופלה', true); invApprovalsOpen(); return; }
+    const body = Object.assign({}, r.final_fields || {});
+    if (!confirm('להפיק ' + (DOC_KIND_HE[body.doc_kind] || 'חשבונית') + ' ל' + (nameOf('customers', body.customer_id) || 'לקוח') + ' על ' + money(_invApprTotal(body)) + '?')) return;
+    // נעילה: מסמנים "בטיפול" לפני ההפקה — אישור כפול (שני מכשירים) לא יפיק פעמיים
+    const { data: lock } = await db.from('invoice_requests').update({ status: 'draft' }).eq('id', reqId).eq('status', 'pending_approval').select('id');
+    if (!lock || !lock.length) { toast('הבקשה כבר טופלה', true); invApprovalsOpen(); return; }
+    const d = await invCall(body, { stay: true });
+    if (d && d.ok) {
+      const doc = d.document || {};
+      await db.from('invoice_requests').update({ status: 'issued', icount_doc_number: doc.doc_number ? String(doc.doc_number) : null, icount_doc_url: doc.pdf_url || null, error_message: null }).eq('id', reqId);
+      try { await addInteraction('customer', body.customer_id, '✅ אושר והופק ' + (DOC_KIND_HE[body.doc_kind] || '') + (doc.doc_number ? ' ' + doc.doc_number : '') + ' (בקשת סוכן)'); } catch (e) { }
+    } else {
+      // ההפקה לא הצליחה — הבקשה חוזרת לתור (אפשר לנסות שוב או לדחות)
+      await db.from('invoice_requests').update({ status: 'pending_approval', error_message: String((d && d.error) || 'ההפקה נכשלה').slice(0, 300) }).eq('id', reqId);
+    }
+  } finally { _invApprBusy.delete(reqId); }
+  invApprovalsOpen();
+}
+async function invApprovalReject(reqId) {
+  if (profile.role !== 'admin') return;
+  const why = prompt('סיבת הדחייה (תוצג לסוכן):', '');
+  if (why === null) return;
+  const r = ((await db.from('invoice_requests').select('final_fields,status').eq('id', reqId).limit(1)).data || [])[0];
+  if (!r || r.status !== 'pending_approval') { toast('הבקשה כבר טופלה', true); invApprovalsOpen(); return; }
+  await run(db.from('invoice_requests').update({ status: 'rejected', error_message: (why || '').trim().slice(0, 300) || 'נדחה' }).eq('id', reqId).eq('status', 'pending_approval'));
+  try { const b = r.final_fields || {}; await addInteraction('customer', b.customer_id, '✕ נדחתה בקשת ' + (DOC_KIND_HE[b.doc_kind] || 'חשבונית') + (why ? ': ' + why : '')); } catch (e) { }
+  toast('הבקשה נדחתה');
+  invApprovalsOpen();
+}
+/* פופאפ בכניסה למנהל (שרשרת afterLogin) */
+async function invApprovalsCheckPending() {
+  try {
+    if (typeof profile === 'undefined' || profile.role !== 'admin') return false;
+    const vb = document.getElementById('viewBack');
+    if (vb && vb.classList.contains('open')) return false;
+    const reqs = await invApprovalsLoad();
+    if (!reqs.length) return false;
+    await invApprovalsOpen();
+    return true;
+  } catch (e) { return false; }
 }

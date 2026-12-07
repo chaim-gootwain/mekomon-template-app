@@ -43,7 +43,14 @@ async function notifBuild() {
       .gte('proof_cust_at', since).in('status', ['proof', 'committee', 'approved'])
       .then(r => gfxOk = r.data || []));
   }
+  // אישור מנהל לחשבוניות של סוכן: למנהל — ממתינות לאישור; לסוכן — בקשות שנדחו (7 ימים)
+  let apprPending = [], apprRejected = [];
+  if (role === 'admin') jobs.push(db.from('invoice_requests').select('id').eq('status', 'pending_approval').then(r => apprPending = r.data || []));
+  if (role === 'sales') jobs.push(db.from('invoice_requests').select('id,raw_text,error_message,created_at').eq('status', 'rejected').eq('user_id', profile.id)
+    .gte('created_at', new Date(Date.now() - 7 * 86400000).toISOString()).then(r => apprRejected = r.data || []));
   await Promise.all(jobs);
+  if (apprPending.length) items.push({ type: 'invappr', prio: 0, icon: '📨', text: apprPending.length + ' חשבוניות ממתינות לאישורך', sub: 'בקשות סוכנים — לחץ לאישור', onclick: 'invApprovalsOpen()' });
+  apprRejected.forEach(r => items.push({ type: 'invrej', prio: 1, icon: '✕', text: 'נדחתה: ' + (r.raw_text || 'בקשת חשבונית'), sub: r.error_message || '' }));
   if (gfxAds.length && typeof gfxSeenKey === 'function') {
     const seen = new Set(gfxSeenLoad());
     gfxAds.filter(a => !seen.has(gfxSeenKey(a))).forEach(a => items.push(a.revision_note
