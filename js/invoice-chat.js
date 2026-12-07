@@ -74,6 +74,12 @@ function invChatEnsureStyles() {
 
 /* ---------- קריאת Edge Function עם הודעת שגיאה קריאה ---------- */
 async function invChatFn(name, body) {
+  // אותו transaction_id לא נשלח ל-EZcount פעמיים במקביל (invTxnLock, invoices.js)
+  const _lockTxn = name === 'ezcount-doc' && body && body.transaction_id;
+  if (_lockTxn && typeof invTxnLock === 'function' && !invTxnLock(_lockTxn)) return { errMsg: INV_TXN_BUSY_MSG };
+  try { return await _invChatFnInner(name, body); } finally { if (_lockTxn && typeof invTxnUnlock === 'function') invTxnUnlock(_lockTxn); }
+}
+async function _invChatFnInner(name, body) {
   try {
     // מזהה עסקה של מסמך שבוטל — הפקה מחדש מקבלת מזהה חדש (invFreshTxn, invoices.js)
     // סוכן: חשבון עסקה / חשבונית מס עוברים לאישור מנהל (invoices.js)
