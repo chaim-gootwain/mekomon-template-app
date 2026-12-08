@@ -269,15 +269,17 @@ const cur = clipOf[f.ad_id];
 if (!cur || (f.kind === 'design' && cur.kind !== 'design')
 || ((f.kind === 'design') === (cur.kind === 'design') && String(f.created_at) > String(cur.created_at))) clipOf[f.ad_id] = f;
 });
-// נפילה אחורה: חיתוך מה-PDF של הגיליון (מודעות שהוזנו בלי קובץ)
+// הגזיר הוא העמוד מתוך ה-PDF של הגיליון — עם המסגרת של העיתון (לוגו, מספר עמוד,
+// פס תחתון), כמו שהתפרסם. קובץ המודעה עצמו (העיצוב בלבד) — רק כשלגיליון אין PDF
+// בארכיון או שלמודעה אין עמוד.
 const proofOf = {}, proofIssues = new Set();
 if (typeof _apBuild === 'function') ads.forEach(a => {
-if (clipOf[a.id] || !a.page_number || !a.issue_id || !issPdf[a.issue_id]) return;
+if (!a.page_number || !a.issue_id || !issPdf[a.issue_id]) return;
 if (['cancelled', 'rejected'].includes(a.status)) return;
 proofOf[a.id] = true;
 proofIssues.add(a.issue_id);
 });
-const clips = ads.filter(a => clipOf[a.id]).map(a => ({ ad: a, file: clipOf[a.id], issue: issNum[a.issue_id] }));
+const clips = ads.filter(a => clipOf[a.id] && !proofOf[a.id]).map(a => ({ ad: a, file: clipOf[a.id], issue: issNum[a.issue_id] }));
 // גזיר-גיליון אחד פר גיליון — _apBuild חותך את כל עמודי הלקוח בגיליון יחד
 proofIssues.forEach(iid => clips.push({ proofIssueId: iid, customerId: id, issue: issNum[iid] }));
 clips.sort((a, b) => (b.issue || 0) - (a.issue || 0));
@@ -312,8 +314,7 @@ ${_custClips.length ? `<div style="margin-bottom:10px"><button class="btn btn-sm
 <table class="data"><thead><tr><th>תאריך</th><th>מודעה</th><th>גיליון</th><th>סכום</th><th>סטטוס</th><th>גזיר</th></tr></thead><tbody>
 ${ads.map(a => `<tr><td>${heDate(a.created_at)}</td><td>${esc(a.title)}</td>
 <td>${issNum[a.issue_id] != null ? 'גיליון ' + issNum[a.issue_id] : ''}</td><td>${money(a.price - a.discount)}</td><td>${pill('ad', a.status)}</td>
-<td>${clipOf[a.id] ? `<button class="btn btn-sm btn-ghost" onclick="adFileOpen('${escJs(clipOf[a.id].storage_path)}')">📎 ${clipOf[a.id].kind === 'design' ? 'עיצוב' : 'חומר גלם'}</button>`
-: proofOf[a.id] ? `<button class="btn btn-sm btn-ghost" onclick="adProofOpen(${a.issue_id}, ${a.customer_id})">🗞️ מהגיליון</button>` : '—'}</td></tr>`).join('')
+<td>${proofOf[a.id] ? `<button class="btn btn-sm btn-ghost" onclick="adProofOpen(${a.issue_id}, ${a.customer_id})">🗞️ מהגיליון</button>` : ''}${clipOf[a.id] ? `<button class="btn btn-sm btn-ghost" onclick="adFileOpen('${escJs(clipOf[a.id].storage_path)}')">📎 ${clipOf[a.id].kind === 'design' ? 'עיצוב' : 'חומר גלם'}</button>` : ''}${!proofOf[a.id] && !clipOf[a.id] ? '—' : ''}</td></tr>`).join('')
 || `<tr><td colspan="6">אין מודעות${ranged ? ' בטווח הגיליונות שנבחר' : ''}</td></tr>`}
 </tbody></table>`;
 }
