@@ -19,7 +19,12 @@ const overdueIds = _charges
 .filter(c => ['pending', 'invoiced', 'partial'].includes(c.status) && c.due_date && c.due_date < today())
 .map(c => c.id);
 if (overdueIds.length) {
-await run(db.from('charges').update({ status: 'overdue' }).in('id', overdueIds));
+// שמירה במסד — רק מנהל (לסוכן אין הרשאת כתיבה לחיובים: העדכון נכשל והדף לא נטען).
+// אצל סוכן הסטטוס "באיחור" מוצג בלבד; הוא יישמר במסד בפעם הבאה שמנהל פותח את הדף.
+if (profile.role === 'admin') {
+  const { error: _oe } = await db.from('charges').update({ status: 'overdue' }).in('id', overdueIds);
+  if (_oe) console.error('overdue mark', _oe);
+}
 _charges.forEach(c => { if (overdueIds.includes(c.id)) c.status = 'overdue'; });
 }
 
