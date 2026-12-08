@@ -315,16 +315,51 @@ async function customersMatchingWords(words) {
 }
 /* בונה פונקציית חיפוש לרשימת שמות (קריאה אחת לשרת גם בייבוא של מאות שורות):
    name -> שורות התראה על לידים/לקוחות עם מילה משותפת בשם */
+/* "שם דומה או חלקי" (8.12.2026, ליד "ורפא ירפא" מול "רפא ירפא" עבר בלי התראה):
+   מילה משותפת אחת מספיקה (שם חלקי), ו-ו' החיבור בתחילת מילה לא משנה ("ורפא" = "רפא");
+   במילים של 4+ אותיות גם אות אחת שונה/חסרה/עודפת נחשבת דומה. */
+function _nameWordNorm(w) { return (w.length > 3 && w[0] === 'ו') ? w.slice(1) : w; }
+function _nameWordNear(a, b) {
+  a = _nameWordNorm(a); b = _nameWordNorm(b);
+  if (a === b) return true;
+  if (Math.min(a.length, b.length) < 4 || Math.abs(a.length - b.length) > 1) return false;
+  // מרחק עריכה ≤ 1
+  let i = 0, j = 0, diff = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    if (++diff > 1) return false;
+    if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
+  }
+  return diff + (a.length - i) + (b.length - j) <= 1;
+}
+function _nameSimilar(a, b) {
+  const x = leadNameWords(a), y = leadNameWords(b);
+  return x.some(w => y.some(v => _nameWordNear(w, v)));
+}
 async function similarNamesFinder(names, leads) {
-  const customers = await customersMatchingWords([...new Set(names.flatMap(leadNameWords))]);
+  const baseWords = [...new Set(names.flatMap(leadNameWords))];
+  const allWords = [...new Set(baseWords.flatMap(w => [w, _nameWordNorm(w), 'ו' + _nameWordNorm(w)]))];
+  const customers = await customersMatchingWords(allWords);
   const agentName = id => (cache.agents.find(a => a.id === id) || {}).name;
+  // בלי רשימה מועברת — מהמסד: כל הלידים (גם סגורים, גם של סוכנים אחרים) עם מילה דומה
+  let pool = leads || null;
+  if (!pool) {
+    pool = (_leads || []).slice();
+    try {
+      const ws = [...new Set(baseWords.map(_nameWordNorm))].filter(w => !/[,()%*]/.test(w)).slice(0, 8);
+      if (ws.length) {
+        const { data } = await db.from('leads').select('id,name,phone,agent_id,status').or(ws.map(w => 'name.ilike.%' + w + '%').join(',')).limit(300);
+        const seen = new Set(pool.map(l => l.id));
+        (data || []).forEach(l => { if (!seen.has(l.id)) pool.push(l); });
+      }
+    } catch (e) { }
+  }
   return name => {
-    const words = new Set(leadNameWords(name));
-    if (!words.size) return [];
-    const hit = n => leadNameWords(n).some(w => words.has(w));
+    if (!leadNameWords(name).length) return [];
+    const hit = n => _nameSimilar(n, name);
     const out = [];
-    // לידים — צפייה משותפת, כולל של סוכנים אחרים ושל המאגר
-    (leads || _leads || []).filter(l => hit(l.name)).slice(0, 5).forEach(l => {
+    // לידים — צפייה משותפת, כולל של סוכנים אחרים, של המאגר וסגורים
+    (pool || []).filter(l => hit(l.name)).slice(0, 5).forEach(l => {
       const owner = l.agent_id ? (agentName(l.agent_id) || 'סוכן אחר') : 'מאגר ללא שיוך';
       out.push(`• ליד "${l.name}"${l.phone ? ' · ' + l.phone : ''} · ${owner} · ${STATUS.lead[l.status]?.[0] || l.status}`);
     });
@@ -422,6 +457,12 @@ async function leadDupGuards(rec) {
   }
   /* שם זהה ללקוח/ליד של סוכן אחר — חסימה לסוכן (גם בטלפון אחר / בלי טלפון) */
   await crossAgentGuard({ name: rec.name }, 'ליד');
+  /* שם דומה או חלקי (טלפון שונה) — התראה בלבד, ההחלטה אצל מי שמזין */
+  const similar = await leadSimilarNames(rec.name);
+  if (similar.length && !confirm(
+    `שים לב: יש במערכת שם דומה:\n${similar.join('\n')}\n\nייתכן שזה אותו עסק עם טלפון אחר.\nלהוסיף את הליד בכל זאת?`)) {
+    throw new Error('similar-name-cancel');
+  }
 }
 
 async function leadSimilarNames(name) { return (await similarNamesFinder([name]))(name); }
@@ -472,13 +513,7 @@ function leadQuickAdd() {
         }
       }
     }
-    await leadDupGuards(rec);
-    /* שם דומה (טלפון שונה) — התראה בלבד, ההחלטה אצל הסוכן */
-    const similar = await leadSimilarNames(rec.name);
-    if (similar.length && !confirm(
-      `שים לב: יש במערכת שם דומה:\n${similar.join('\n')}\n\nייתכן שזה אותו עסק עם טלפון אחר.\nלהוסיף את הליד בכל זאת?`)) {
-      throw new Error('similar-name-cancel');
-    }
+    await leadDupGuards(rec); // כולל התראת "שם דומה או חלקי"
     rec.created_by = profile.id;
     const data = await run(db.from('leads').insert(rec).select().single());
     await addInteraction('lead', data.id, 'הליד נוצר');
