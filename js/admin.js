@@ -234,6 +234,8 @@ ${aiInsightsOn() ? `<button class="btn btn-sm btn-ghost" style="margin-top:8px" 
 </label>
 </div>
 
+${typeof autoInvoiceSettingsCard === 'function' ? autoInvoiceSettingsCard() : ''}
+
 ${typeof adsAutoCard === 'function' ? adsAutoCard() : ''}
 
 ${typeof alertsSettingsCard === 'function' ? alertsSettingsCard() : ''}

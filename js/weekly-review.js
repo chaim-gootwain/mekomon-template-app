@@ -209,6 +209,7 @@ async function wrMarkPaid() {
   }
   // 2) רישום תשלום כנגד חיובים פתוחים של הלקוח (הישן ביותר קודם)
   let recorded = 0;
+  const _wrClosed = [];
   try {
     const { data: chs } = await db.from('charges').select('id,amount,status,issued_date')
       .eq('customer_id', cur.customer_id).in('status', ['pending', 'invoiced', 'partial', 'overdue'])
@@ -225,9 +226,14 @@ async function wrMarkPaid() {
       const _ins = await db.from('payments').insert({ charge_id: ch.id, customer_id: cur.customer_id, amount: Math.round(applied * 100) / 100, method, paid_date: date, notes: 'סבב מעקב שבועי — סומן שולם', created_by: (typeof profile !== 'undefined' ? profile.id : null) });
       if (_ins.error) { toast('רישום התשלום בגבייה נכשל: ' + _ins.error.message, true); break; }
       await db.from('charges').update({ status: (applied >= bal - 0.001) ? 'paid' : 'partial' }).eq('id', ch.id);
+      if (applied >= bal - 0.001) _wrClosed.push(ch.id);
       left -= applied; recorded += applied;
     }
   } catch (e) { console.error('wr payment', e); }
+  // חיובים של חשבון עסקה שנסגרו במלואם — חשבונית מס קבלה אוטומטית (auto-invoice.js)
+  if (_wrClosed.length && typeof aiReceiptAfterPayment === 'function') {
+    try { await aiReceiptAfterPayment(_wrClosed); } catch (e) { console.error('auto-receipt', e); }
+  }
   try { await addInteraction('customer', cur.customer_id, '🟢 סבב שבועי — סומן שולם (' + money(pool) + ', ' + heDate(date) + ')' + (recorded ? ' · נרשם בגבייה ' + money(recorded) : '')); } catch (e) { }
   toast('✓ סומן שולם' + (recorded ? ' · נרשם בגבייה ' + money(recorded) : ' (אין חיוב פתוח לרישום)'));
   // הסרת הלקוח מהסבב והתקדמות
