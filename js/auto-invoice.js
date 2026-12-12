@@ -1,8 +1,11 @@
 /* ============================================================
-auto-invoice.js — שליחת חשבוניות אוטומטית ללקוח
+auto-invoice.js — הפקת חשבוניות אוטומטית ללקוח
 ------------------------------------------------------------
-- מתג אופציונלי בכרטיס הלקוח (מנהל בלבד) — settings.auto_invoice_customers
-  (רשימת מזהי לקוחות). אי אפשר להדליק ללקוח בלי מייל בכרטיס.
+- ברירת המחדל (settings.auto_invoice_default, '1' או לא מוגדר = פעיל):
+  כל לקוח מקבל הפקה אוטומטית, ובכרטיס הלקוח (מנהל בלבד) אפשר לכבות לו —
+  settings.auto_invoice_off_customers. כשברירת המחדל כבויה ('0') — חוזרים
+  למצב הישן: רק לקוחות שהודלקו ידנית (settings.auto_invoice_customers).
+- לקוח בלי מייל: המסמך מופק בכל זאת, ונשאר פריט פתוח "המייל לא יצא".
 - הטריגר: "סיום ושמירה" באשף "אמת מול מודפס" של גיליון.
   · לקוח רגיל — חשבונית על המודעות של הגיליון שעוד לא חויבו, מיד.
   · לקוח בחיוב חודשי — חשבונית חודשית אחת, רק כשהגיליון שאומת הוא
@@ -14,6 +17,11 @@ auto-invoice.js — שליחת חשבוניות אוטומטית ללקוח
   ורק מודעות שעוד לא סומנו "חשבונית הופקה"/"שולם". אימות חוזר של אותו
   גיליון לא מפיק שוב.
 - בסוף: סיכום למנהל בחלון הסיום של האימות + תיעוד בכרטיס כל לקוח.
+- חשבונית מס קבלה אחרי תשלום (aiReceiptAfterPayment): כש"רישום תשלום"
+  בגבייה (או "סומן שולם" בסבב השבועי) סוגר במלואו חיוב שנוצר מחשבון עסקה —
+  מופקת מס-קבלה מקושרת לחשבון העסקה (parent), על סכום התשלומים ובאמצעי
+  התשלום שנרשם. התשלום כבר רשום בספר החוב, אז ההפקה לא רושמת אותו שוב.
+  צ׳ק / כמה אמצעי תשלום / עסקה בלי מזהה קישור — לא מופק, נשאר פריט פתוח.
 - מה שלא הסתדר (דולג / נכשל / המייל לא יצא) נשמר כפריט פתוח עד שמטופל
   (settings.auto_invoice_pending) — מוצג בכרטיס הלקוח, ובמופע עם שרת תזמון
   נשלח עליו מייל יומי למנהל.
@@ -21,9 +29,15 @@ auto-invoice.js — שליחת חשבוניות אוטומטית ללקוח
 
 'use strict';
 
-const AI_KEY = 'auto_invoice_customers';
-function aiAutoList() { try { return JSON.parse((cache.settings || {})[AI_KEY] || '[]').map(Number); } catch (e) { return []; } }
-function isAutoInvoiceCustomer(id) { return aiAutoList().includes(Number(id)); }
+const AI_KEY = 'auto_invoice_customers';          // מצב ישן: רשימת לקוחות שהודלקו
+const AI_OFF_KEY = 'auto_invoice_off_customers';  // ברירת מחדל פעילה: לקוחות שכובו
+const AI_DEFAULT_KEY = 'auto_invoice_default';
+function _aiIdList(key) { try { const a = JSON.parse((cache.settings || {})[key] || '[]'); return Array.isArray(a) ? a.map(Number) : []; } catch (e) { return []; } }
+function aiDefaultOn() { return String((cache.settings || {})[AI_DEFAULT_KEY] ?? '1') !== '0'; }
+function aiAutoList() { return _aiIdList(AI_KEY); }
+function aiOffList() { return _aiIdList(AI_OFF_KEY); }
+function aiAnyAuto() { return aiDefaultOn() || aiAutoList().length > 0; }
+function isAutoInvoiceCustomer(id) { id = Number(id); return aiDefaultOn() ? !aiOffList().includes(id) : aiAutoList().includes(id); }
 function _aiEmailOk(em) { return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(em || '').trim()); }
 function _aiNet(a) { return Math.max(0, (Number(a.price) || 0) - (Number(a.discount) || 0)); }
 function _aiOpen(a) { return _aiNet(a) > 0 && !['invoiced', 'paid'].includes(a.deal_stage); }
@@ -31,20 +45,18 @@ function _aiOpen(a) { return _aiNet(a) > 0 && !['invoiced', 'paid'].includes(a.d
 async function toggleAutoInvoice(id) {
   id = Number(id);
   if (typeof profile === 'undefined' || profile.role !== 'admin') { toast('רק מנהל יכול לשנות הגדרה זו', true); return; }
-  const arr = aiAutoList(); const i = arr.indexOf(id);
-  if (i < 0) {
-    // הדלקה — רק עם מייל תקין בכרטיס (נבדק מול המסד, לא רק מהזיכרון)
-    let em = ((cache.customers || []).find(c => c.id === id) || {}).email;
-    try { const { data } = await db.from('customers').select('email').eq('id', id).maybeSingle(); if (data) em = data.email; } catch (e) { }
-    if (!_aiEmailOk(em)) { toast('ללקוח אין מייל תקין בכרטיס — עדכן מייל ואז הפעל שליחה אוטומטית', true); return; }
-    arr.push(id);
-  } else arr.splice(i, 1);
+  const wasOn = isAutoInvoiceCustomer(id);
+  // ברירת מחדל פעילה → מנהלים את רשימת הכיבויים; אחרת את רשימת ההדלקות (מצב ישן)
+  const key = aiDefaultOn() ? AI_OFF_KEY : AI_KEY;
+  const arr = _aiIdList(key); const i = arr.indexOf(id);
+  if (i < 0) arr.push(id); else arr.splice(i, 1);
   const v = JSON.stringify(arr);
   try {
-    await run(db.from('settings').upsert({ key: AI_KEY, value: v }, { onConflict: 'key' }));
-    if (cache.settings) cache.settings[AI_KEY] = v;
-    toast(arr.includes(id) ? '⚡ שליחת חשבוניות אוטומטית הופעלה' : 'שליחת חשבוניות אוטומטית בוטלה');
-    try { await addInteraction('customer', id, arr.includes(id) ? '⚡ הופעלה שליחת חשבוניות אוטומטית' : 'בוטלה שליחת חשבוניות אוטומטית'); } catch (e) { }
+    await run(db.from('settings').upsert({ key, value: v }, { onConflict: 'key' }));
+    if (cache.settings) cache.settings[key] = v;
+    const nowOn = isAutoInvoiceCustomer(id);
+    toast(nowOn ? '⚡ הפקת חשבוניות אוטומטית הופעלה' : 'הפקת חשבוניות אוטומטית כובתה ללקוח');
+    if (nowOn !== wasOn) { try { await addInteraction('customer', id, nowOn ? '⚡ הופעלה הפקת חשבוניות אוטומטית' : 'כובתה הפקת חשבוניות אוטומטית'); } catch (e) { } }
   } catch (e) { toast('שמירה נכשלה: ' + (e && e.message || e), true); }
   if (typeof openCustomerCard === 'function') openCustomerCard(id);
 }
@@ -79,6 +91,18 @@ async function _aiCustomers(ids) {
   return out;
 }
 
+/* מודעות שכבר יש להן חיוב "מודעה" ששולם (כולו או חלקו) לפני שהופקה חשבונית —
+   לא מחייבים אותן שוב בחשבונית אוטומטית (היו נרשמות כחוב כפול); נשארות לטיפול ידני */
+async function _aiPaidAdIds(adIds) {
+  const out = new Set();
+  if (!adIds.length) return out;
+  try {
+    const { data } = await db.from('charges').select('ad_id,status').in('ad_id', adIds).in('status', ['paid', 'partial']);
+    (data || []).forEach(r => { if (r.ad_id) out.add(Number(r.ad_id)); });
+  } catch (e) { }
+  return out;
+}
+
 /* ---------- לקוחות לפי גיליון ---------- */
 async function _aiRunIssue(issue, custs, res) {
   const ids = Object.keys(custs).map(Number).filter(cid => !(typeof isMonthlyCustomer === 'function' && isMonthlyCustomer(cid)));
@@ -92,14 +116,18 @@ async function _aiRunIssue(issue, custs, res) {
     (docs || []).forEach(d => { if (!['failed', 'cancelled'].includes(d.status)) done.add(Number(d.customer_id)); });
   } catch (e) { }
   const docDate = (issue.print_date || issue.publish_date || today()).slice(0, 10);
+  const paidAds = await _aiPaidAdIds((ads || []).filter(_aiOpen).map(a => a.id));
   for (const cid of Object.keys(byCust).map(Number)) {
     const cust = custs[cid] || { id: cid };
     const name = cust.name || nameOf('customers', cid);
-    const open = byCust[cid].filter(_aiOpen);
-    if (!open.length) continue; // אין מה לחייב (חינם / כבר חויב / חוזה ששולם מראש)
-    const meta = { k: 'iss' + issue.id + '-c' + cid, what: 'גיליון ' + issue.issue_number, ad_ids: open.map(a => a.id) };
+    const open0 = byCust[cid].filter(_aiOpen);
+    const open = open0.filter(a => !paidAds.has(a.id));
+    const meta = { k: 'iss' + issue.id + '-c' + cid, what: 'גיליון ' + issue.issue_number, ad_ids: open0.map(a => a.id) };
+    if (!open.length) {
+      if (open0.length) res.push({ ...meta, cid, name, st: 'skip', why: 'המודעות כבר שולמו לפני שהופקה חשבונית — להפיק ידנית' });
+      continue; // אין מה לחייב (חינם / כבר חויב / חוזה ששולם מראש)
+    }
     if (done.has(cid)) { res.push({ ...meta, cid, name, st: 'skip', why: 'כבר הופקה חשבונית לגיליון — מודעות פתוחות נשארו לטיפול ידני' }); continue; }
-    if (!_aiEmailOk(cust.email)) { res.push({ ...meta, cid, name, st: 'skip', why: 'אין מייל בכרטיס' }); continue; }
     const items = _ibItems(open, issue);
     if (!items.length) continue;
     const docKind = _ibDocKind(cid);
@@ -108,7 +136,7 @@ async function _aiRunIssue(issue, custs, res) {
       customer_id: cid, doc_kind: docKind, items, vat_included: false, doc_date: docDate,
       transaction_id: 'emu-iss' + issue.id + '-cust' + cid + '-' + docKind,
       comment: 'גיליון ' + issue.issue_number, ad_ids: open.map(a => a.id), pay_link: 'amount',
-    }, { stay: true });
+    }, { stay: true, noAskEmail: true });
     await _aiAfterDoc(cust, name, data, docKind, total, 'גיליון ' + issue.issue_number, res, null, meta);
   }
 }
@@ -120,7 +148,7 @@ async function _aiAfterDoc(cust, name, data, docKind, total, what, res, mail, me
     return false;
   }
   const doc = data.document;
-  const sent = mail || await _aiEmailDoc(cust, doc, docKind, data.pay_url || null);
+  const sent = mail || (_aiEmailOk(cust.email) ? await _aiEmailDoc(cust, doc, docKind, data.pay_url || null) : { ok: false, err: 'אין מייל בכרטיס' });
   res.push({ ...meta, doc_id: doc.id, cid: cust.id, name, st: sent.ok ? 'ok' : 'nomail', num: doc.doc_number || '', total, why: sent.ok ? '' : sent.err });
   try { await addInteraction('customer', cust.id, '⚡ חשבונית אוטומטית (' + what + ') ' + (doc.doc_number || '') + ' — ' + money(total) + (sent.ok ? ' · נשלחה ל-' + cust.email : ' · ⚠ המייל לא נשלח: ' + sent.err)); } catch (e) { }
   return true;
@@ -150,6 +178,7 @@ async function _aiRunMonthly(issue, custs, res) {
   const { ym, issMap } = me;
   const ads = await run(db.from('ads').select('*').in('issue_id', Object.keys(issMap).map(Number)).in('customer_id', ids).not('status', 'in', '("cancelled","rejected")'));
   const doneSet = await _mbDoneSet(ym);
+  const paidAds = await _aiPaidAdIds((ads || []).filter(_aiOpen).map(a => a.id));
   const docDate = _mbDocDate(ym);
   for (const cid of ids) {
     const cust = custs[cid] || { id: cid };
@@ -162,12 +191,12 @@ async function _aiRunMonthly(issue, custs, res) {
       const catHe = isCenter ? ecCatLabel(cid, gk) : '';
       const sfx = isCenter ? _ecSfx(cid, gk, true) : '';
       const gName = name + (isCenter ? ' · ' + catHe : '');
-      const open = cAds.filter(a => (!isCenter || ecCatOfAd(a) === gk) && _aiOpen(a));
+      const open = cAds.filter(a => (!isCenter || ecCatOfAd(a) === gk) && _aiOpen(a) && !paidAds.has(a.id));
       if (!open.length) continue;
       const meta = { k: 'm' + ym + '-c' + cid + (isCenter ? '-' + gk : ''), what: 'חודשי ' + ym, ad_ids: open.map(a => a.id) };
       if (_mbIsDone(doneSet, ym, cid, isCenter ? gk : '')) { res.push({ ...meta, cid, name: gName, st: 'skip', why: 'כבר הופקה חשבונית חודשית — מודעות שנוספו אחריה לטיפול ידני (השלמה)' }); continue; }
       const toEmail = isCenter ? ecEmailOf(cid, gk) : '';
-      if (!_aiEmailOk(toEmail || cust.email)) { res.push({ ...meta, cid, name: gName, st: 'skip', why: 'אין מייל' }); continue; }
+      const hasMail = _aiEmailOk(toEmail || cust.email);
       const lines = isPagesOnlyCustomer(cid) ? ipoMonthlyLines(open, issMap) : open.map(a => _mbLine(a, issMap)).filter(it => it.price > 0);
       if (!lines.length) continue;
       const items = isPagesOnlyCustomer(cid) ? lines : [{ details: 'חיוב חודשי — ' + ym + (sfx ? ' — ' + sfx : ''), amount: 1, price: 0 }, ...lines];
@@ -177,10 +206,10 @@ async function _aiRunMonthly(issue, custs, res) {
         customer_id: cid, doc_kind: docKind, items, vat_included: false, doc_date: docDate,
         transaction_id: _mbTxn(ym, cid, docKind, isCenter ? gk : ''),
         comment: 'חיוב חודשי ' + ym + (sfx ? ' (' + sfx + ')' : ''), ad_ids: open.map(a => a.id), pay_link: 'amount',
-      }, { stay: true });
+      }, { stay: true, noAskEmail: true });
       // מייל אחד ללקוח: גזירי החודש + החשבונית מצורפת (כמו בחיוב החודשי הידני)
       let mail = null;
-      if (data && data.ok && data.document && typeof adProofSendMonth === 'function') {
+      if (data && data.ok && data.document && hasMail && typeof adProofSendMonth === 'function') {
         try {
           const doc = data.document;
           const o = { note: 'חשבונית' + (doc.doc_number ? " מס' " + doc.doc_number : '') + (data.pay_url ? ' · לתשלום מאובטח באשראי: ' + data.pay_url : '') };
@@ -236,15 +265,114 @@ async function aiPendingDone(k, cid) {
   if (cid && typeof openCustomerCard === 'function') openCustomerCard(cid);
 }
 
+/* ---------- חשבונית מס קבלה אחרי רישום תשלום ----------
+   נקראת אחרי "רישום תשלום" בגבייה (billing.js) ואחרי "סומן שולם" בסבב
+   השבועי (weekly-review.js), עם החיובים שהתשלום נגע בהם. מפיקה רק כשהחיוב
+   נסגר במלואו ונוצר מחשבון עסקה שעוד לא נסגר. מחזירה את רשימת התוצאות. */
+function _aiDocUuid(d) { return (d && ((d.raw && (d.raw.doc_uuid || (d.raw.data && d.raw.data.doc_uuid))) || d.doc_uuid)) || null; }
+function _aiChargeRef(ch) {
+  const m = String((ch && ch.notes) || '').match(/#doc:([0-9A-Za-z\-]+)/);
+  return String((m && m[1]) || (ch && ch.invoice_number) || '').trim();
+}
+const AI_PAY_METHODS = ['cash', 'transfer', 'credit', 'bit', 'paybox'];
+async function aiReceiptAfterPayment(chargeIds) {
+  const res = [];
+  if (typeof profile === 'undefined' || profile.role !== 'admin') return res;
+  if (typeof invoicesOn === 'function' && !invoicesOn()) return res;
+  if (!aiAnyAuto() || typeof invCall !== 'function') return res;
+  for (const chId of [...new Set((chargeIds || []).map(Number).filter(Boolean))]) {
+    try {
+      const { data: ch } = await db.from('charges').select('*').eq('id', chId).maybeSingle();
+      if (!ch || ch.status !== 'paid') continue;          // תשלום חלקי — מחכים לסגירה מלאה
+      const cid = Number(ch.customer_id);
+      if (!isAutoInvoiceCustomer(cid)) continue;
+      const ref = _aiChargeRef(ch);
+      if (!ref) continue;                                   // חיוב שלא נוצר ממסמך — אין לאיזה עסקה לקשר
+      const { data: docs } = await db.from('documents').select('*').eq('customer_id', cid).eq('doc_kind', 'proforma');
+      const src = (docs || []).find(d => String(d.doc_number || '').trim() === ref && !['cancelled', 'failed'].includes(d.status));
+      if (!src || src.settled_at) continue;                // לא חשבון עסקה / כבר נסגר במס-קבלה
+      const cust = (await _aiCustomers([cid]))[cid] || { id: cid };
+      const name = cust.name || nameOf('customers', cid);
+      const meta = { k: 'pay-' + ref + '-c' + cid, what: 'מס-קבלה לעסקה ' + ref, ad_ids: [] };
+      const uuid = _aiDocUuid(src);
+      if (!uuid) { res.push({ ...meta, cid, name, st: 'skip', why: 'חשבון העסקה לא ניתן לקישור — להפיק מס-קבלה ידנית מכרטיס הלקוח' }); continue; }
+      const { data: pays } = await db.from('payments').select('*').eq('charge_id', chId);
+      const good = (pays || []).filter(p => Number(p.amount) > 0 && !p.bounced);
+      const methods = [...new Set(good.map(p => p.method || 'transfer'))];
+      const sum = Math.round(good.reduce((s2, p) => s2 + Number(p.amount), 0) * 100) / 100;
+      if (!(sum > 0)) continue;
+      if (methods.length !== 1) { res.push({ ...meta, cid, name, total: sum, st: 'skip', why: 'שולם בכמה אמצעי תשלום — להפיק מס-קבלה ידנית' }); continue; }
+      if (methods[0] === 'check') { res.push({ ...meta, cid, name, total: sum, st: 'skip', why: 'שולם בצ׳ק — להפיק מס-קבלה ידנית עם פרטי הצ׳ק' }); continue; }
+      if (!AI_PAY_METHODS.includes(methods[0])) { res.push({ ...meta, cid, name, total: sum, st: 'skip', why: 'אמצעי תשלום לא מוכר — להפיק מס-קבלה ידנית' }); continue; }
+      const payDate = good.map(p => String(p.paid_date || '').slice(0, 10)).filter(Boolean).sort().pop() || today();
+      const body = {
+        customer_id: cid, doc_kind: 'invoice_receipt',
+        items: [{ details: 'תשלום עבור חשבון עסקה ' + ref, amount: 1, price: sum }],
+        vat_included: true, doc_date: today(), pay_date: payDate,
+        payment: { method: methods[0], sum, date: (typeof _ezDate === 'function' ? _ezDate(payDate) : payDate) },
+        parent: uuid, transaction_id: 'emu-pay-' + ref + '-cust' + cid,
+      };
+      // התשלום כבר רשום בספר החוב — ההפקה לא רושמת אותו שוב (noLedger)
+      const data = await invCall(body, { stay: true, noLedger: true, noAskEmail: true });
+      const ok = await _aiAfterDoc(cust, name, data, 'invoice_receipt', sum, 'עסקה ' + ref, res, null, meta);
+      if (ok && data.document) {
+        const num = data.document.doc_number ? String(data.document.doc_number) : '';
+        try { await db.from('documents').update({ settled_at: new Date().toISOString(), settled_by_doc: num || null }).eq('id', src.id); } catch (e) { }
+        // תג המסמך על התשלומים — כדי שסנכרון/התאמת חשבוניות לא ירשמו את התשלום פעם שנייה
+        if (num) for (const p of good) { try { await db.from('payments').update({ notes: ((p.notes || '') + ' #doc:' + num).trim() }).eq('id', p.id); } catch (e) { } }
+      }
+    } catch (e) { console.error('auto-receipt', e); res.push({ k: 'pay-ch' + chId, cid: 0, name: '—', what: 'מס-קבלה', st: 'fail', why: String(e && e.message || e) }); }
+  }
+  try { await _aiSavePending(res.filter(r => r.cid)); } catch (e) { console.error('auto-receipt pending', e); }
+  const made = res.filter(r => r.st === 'ok' || r.st === 'nomail');
+  if (made.length) toast('⚡ הופקה חשבונית מס קבלה ' + made.map(r => r.num).filter(Boolean).join(', '));
+  const bad = res.filter(r => r.st === 'skip' || r.st === 'fail');
+  if (bad.length) toast('⚠ מס-קבלה לא הופקה אוטומטית: ' + bad.map(r => r.why).join(' · '), true);
+  return res;
+}
+
+/* כרטיס בהגדרות (admin.js) — ברירת המחדל לכל הלקוחות */
+function autoInvoiceSettingsCard() {
+  if (typeof invoicesOn === 'function' && !invoicesOn()) return '';
+  const on = aiDefaultOn();
+  const off = aiOffList().length;
+  return `<div class="card card-pad">
+<b>הפקת חשבוניות אוטומטית</b>
+<p class="muted" style="font-size:.82rem">חשבון עסקה (או חשבונית מס, לפי כרטיס הלקוח) מופק אוטומטית כשמסיימים "אמת מול מודפס" של גיליון; חשבונית מס קבלה מופקת אוטומטית כש"רישום תשלום" סוגר חוב של חשבון עסקה. מודעות שכבר הופקה עליהן חשבונית ידנית לא מחויבות שוב. כיבוי ללקוח מסוים — בכרטיס הלקוח.</p>
+<label style="display:flex;gap:8px;align-items:center;margin-top:8px;cursor:pointer">
+<input type="checkbox" id="setAiDefault" ${on ? 'checked' : ''} onchange="autoInvoiceDefaultSave(this.checked)" style="width:18px;height:18px">
+פעיל לכל לקוח כברירת מחדל${on && off ? ' <span class="muted">(' + off + ' לקוחות כובו בכרטיס)</span>' : ''}
+</label>
+</div>`;
+}
+async function autoInvoiceDefaultSave(on) {
+  if (typeof profile === 'undefined' || profile.role !== 'admin') { toast('רק מנהל יכול לשנות הגדרה זו', true); return; }
+  await run(db.from('settings').upsert({ key: AI_DEFAULT_KEY, value: on ? '1' : '0' }, { onConflict: 'key' }));
+  if (cache.settings) cache.settings[AI_DEFAULT_KEY] = on ? '1' : '0';
+  toast(on ? 'הפקה אוטומטית פעילה לכל לקוח' : 'הפקה אוטומטית רק ללקוחות שהודלקו בכרטיס');
+}
+
+/* הלקוחות שבודקים לגיליון שאומת: במצב ברירת מחדל — כל מי שיש לו מודעות
+   בגיליון (ובסוף חודש גם בגיליונות החודש, לחיוב החודשי), חוץ ממי שכובה;
+   במצב הישן — רשימת ההדלקות */
+async function _aiCandidateIds(issue) {
+  if (!aiDefaultOn()) return aiAutoList();
+  const issIds = [issue.id];
+  try { const me = await _aiMonthEnd(issue); if (me) Object.keys(me.issMap).forEach(k => issIds.push(Number(k))); } catch (e) { }
+  const rows = await run(db.from('ads').select('customer_id').in('issue_id', [...new Set(issIds)]).not('status', 'in', '("cancelled","rejected")'));
+  return [...new Set((rows || []).map(r => Number(r.customer_id)).filter(Boolean))].filter(isAutoInvoiceCustomer);
+}
+
 /* הרצה מלאה לגיליון שאומת — מחזיר HTML של סיכום (או '' אם אין לקוחות אוטומטיים) */
 async function autoInvoiceAfterVerify(issue) {
   if (typeof profile === 'undefined' || profile.role !== 'admin') return '';
   if (typeof invoicesOn === 'function' && !invoicesOn()) return '';
-  const ids = aiAutoList();
-  if (!ids.length || !issue) return '';
+  if (!issue || !aiAnyAuto()) return '';
   const res = [];
   let ym = null;
   try {
+    const ids = await _aiCandidateIds(issue);
+    if (!ids.length) return '';
     toast('⚡ מפיק חשבוניות אוטומטיות...');
     const custs = await _aiCustomers(ids);
     await _aiRunIssue(issue, custs, res);
@@ -257,9 +385,10 @@ async function autoInvoiceAfterVerify(issue) {
   const sum = res.filter(r => r.st === 'ok' || r.st === 'nomail').reduce((s, r) => s + (r.total || 0), 0);
   const rows = res.map(r => `<tr><td>${ico[r.st]} <a href="#" onclick="event.preventDefault();openCustomerCard(${r.cid})">${esc(r.name)}</a></td>
     <td>${r.num ? esc(String(r.num)) : ''}</td><td>${r.total ? money(r.total) : ''}</td>
-    <td style="font-size:.82rem">${r.st === 'ok' ? 'הופק ונשלח' : esc(r.why || '')}</td></tr>`).join('');
+    <td style="font-size:.82rem">${r.st === 'ok' ? 'הופק ונשלח' : r.st === 'nomail' ? 'הופק · ' + esc(r.why || 'המייל לא יצא') : esc(r.why || '')}</td></tr>`).join('');
+  const madeN = res.filter(r => r.st === 'ok' || r.st === 'nomail').length;
   return `<div style="margin-top:14px">
-    <h4 style="margin:0 0 6px">⚡ חשבוניות אוטומטיות — ${okN} נשלחו · ${money(sum)} לפני מע"מ${ym ? ' · כולל חיוב חודשי ' + ym : ''}</h4>
+    <h4 style="margin:0 0 6px">⚡ חשבוניות אוטומטיות — ${madeN} הופקו, ${okN} נשלחו · ${money(sum)} לפני מע"מ${ym ? ' · כולל חיוב חודשי ' + ym : ''}</h4>
     <div class="table-wrap"><table class="data"><thead><tr><th>לקוח</th><th>מסמך</th><th>סכום</th><th>מצב</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
 }
 
@@ -270,7 +399,7 @@ async function autoInvoiceAfterVerify(issue) {
     const wrapped = async function () {
       const issue = (typeof _pvState !== 'undefined' && _pvState) ? _pvState.issue : null;
       const r = await orig.apply(this, arguments);
-      if (issue && aiAutoList().length) {
+      if (issue && aiAnyAuto()) {
         try {
           const html = await autoInvoiceAfterVerify(issue);
           if (html) {
@@ -304,10 +433,12 @@ async function autoInvoiceAfterVerify(issue) {
             const monthly = typeof isMonthlyCustomer === 'function' && isMonthlyCustomer(id);
             const div = document.createElement('div');
             div.style.cssText = 'margin-top:12px;padding:10px;border:1px solid var(--line,#e5e7eb);border-radius:10px;background:#fbfdff;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap';
-            div.innerHTML = `<span><b>שליחת חשבוניות אוטומטית:</b> ${on
-              ? '<span class="pill green">פעיל — ' + (monthly ? 'חשבונית חודשית אחרי אימות הגיליון האחרון בחודש' : 'חשבונית אחרי אימות כל גיליון מול המודפס') + '</span>'
-              : 'כבוי'}${!hasEm && !on ? ' <span class="muted" style="font-size:.8rem">(דרוש מייל בכרטיס)</span>' : ''}${on && !hasEm ? ' <span class="pill amber">⚠ אין מייל — לא יישלח</span>' : ''}</span>
-              <button id="aiToggle" class="btn btn-sm ${on ? 'btn-ghost' : ''}" ${!on && !hasEm ? 'disabled style="opacity:.5;cursor:not-allowed" title="הוסף מייל ללקוח כדי להפעיל"' : ''} onclick="toggleAutoInvoice(${id})">${on ? 'כבה שליחה אוטומטית' : '⚡ הפעל שליחה אוטומטית'}</button>`;
+            const kindHe = c.order_doc_type === 'tax_invoice' ? 'חשבונית מס' : 'חשבון עסקה';
+            const dflt = aiDefaultOn();
+            div.innerHTML = `<span><b>הפקת חשבוניות אוטומטית:</b> ${on
+              ? '<span class="pill green">פעיל' + (dflt ? ' (ברירת מחדל)' : '') + ' — ' + (monthly ? kindHe + ' חודשי אחרי אימות הגיליון האחרון בחודש' : kindHe + ' אחרי "אמת מול מודפס"') + (c.order_doc_type === 'tax_invoice' ? '' : ' · חשבונית מס קבלה אחרי רישום תשלום') + '</span>'
+              : 'כבוי' + (dflt ? ' ללקוח זה' : '')}${on && !hasEm ? ' <span class="pill amber">⚠ אין מייל — יופק ולא יישלח</span>' : ''}</span>
+              <button id="aiToggle" class="btn btn-sm ${on ? 'btn-ghost' : ''}" onclick="toggleAutoInvoice(${id})">${on ? 'כבה ללקוח זה' : '⚡ הפעל הפקה אוטומטית'}</button>`;
             const pend = aiPendingFor(id);
             if (pend.length) div.insertAdjacentHTML('beforeend', '<div style="flex-basis:100%;font-size:.84rem">' + pend.map(p =>
               `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#fff7ed;border:1px solid #fed7aa;display:flex;gap:8px;align-items:center;flex-wrap:wrap">⚠ <b>${esc(p.what || '')}</b> — ${esc(p.st === 'nomail' ? 'מסמך ' + (p.num || '') + ' הופק, המייל לא יצא' : (p.why || 'לא הופק'))}${p.st === 'nomail' && p.why ? ' (' + esc(p.why) + ')' : ''} <span class="muted">· מאז ${esc(p.since || '')}</span>

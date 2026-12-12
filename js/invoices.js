@@ -888,7 +888,8 @@ async function _invCallInner(body, opts = {}) {
         if (!_em) { _needEmail = true; toast('✅ הופק מסמך ' + _num + ' ל' + (_c.name || 'לקוח') + _pl + ' · ⚠ ללקוח אין מייל — המסמך לא נשלח אליו', true); }
         else toast('✅ הופק מסמך ' + _num + ' ל' + (_c.name || 'לקוח') + (_auto ? ' · נשלח במייל ל-' + _em : '') + _pl);
       } else toast('✅ הופק מסמך ' + _num + ' — ה-PDF יהיה מוכן בעוד רגע');
-      if (typeof applyInvoiceToLedger === 'function') { try { await applyInvoiceToLedger(body, data.document); } catch (e) { console.error('ledger sync', e); toast('⚠ שגיאה בסנכרון ספר החוב' + (e && e.message ? ': ' + e.message : '') + ' — בדוק כרטסת הלקוח ידנית', true); } }
+      // opts.noLedger: התשלום כבר רשום בספר החוב (מס-קבלה אוטומטית אחרי "רישום תשלום") — לא רושמים שוב
+      if (typeof applyInvoiceToLedger === 'function' && !opts.noLedger) { try { await applyInvoiceToLedger(body, data.document); } catch (e) { console.error('ledger sync', e); toast('⚠ שגיאה בסנכרון ספר החוב' + (e && e.message ? ': ' + e.message : '') + ' — בדוק כרטסת הלקוח ידנית', true); } }
       // מסמך תשלום המשויך למסמך מקור (parent) — מסמנים את המקור כסגור,
       // כדי ש"לקוח שילם" בצ'אט לא יציע אותו שוב (קבלה כפולה). עד עכשיו
       // רק הצ'אט סימן settled_at; הפקה מכרטיס הלקוח השאירה אותו "פתוח".
@@ -907,7 +908,7 @@ async function _invCallInner(body, opts = {}) {
       // חשבונית על חוזה שלם: גם דגל "חויב מראש" (מודעות עתידיות מהחוזה ייוולדו מסומנות)
       try { await invLinkAdsToDoc(data.document, body.ad_ids, body.contract_ref || null); } catch (e) { console.error('mark invoiced', e); }
       // הפקה רצופה ללקוח בלי מייל — הזדמנות להוסיף מייל ולשלוח את המסמך מיד
-      if (_needEmail && data.document && data.document.id) await invAskEmailAndSend(Number(body.customer_id), data.document, body.doc_kind, _payUrl);
+      if (_needEmail && !opts.noAskEmail && data.document && data.document.id) await invAskEmailAndSend(Number(body.customer_id), data.document, body.doc_kind, _payUrl);
     } else if (data && data.status === 'pending_allocation') {
       toast('ממתין למספר הקצאה מרשות המסים — בדוק ב-EZcount', true);
     } else {

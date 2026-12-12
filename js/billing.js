@@ -200,6 +200,10 @@ const newStatus = paidSum >= Number(charge.amount) - 0.005 ? 'paid' : 'partial';
 await run(db.from('charges').update({ status: newStatus }).eq('id', rec.charge_id));
 
 toast(newStatus === 'paid' ? '✓ החיוב שולם במלואו' : 'נרשם תשלום חלקי');
+// חיוב של חשבון עסקה שנסגר במלואו — חשבונית מס קבלה אוטומטית (auto-invoice.js)
+if (newStatus === 'paid' && typeof aiReceiptAfterPayment === 'function') {
+try { await aiReceiptAfterPayment([rec.charge_id]); } catch (e) { console.error('auto-receipt', e); }
+}
 openPage('billing');
 });
 }
