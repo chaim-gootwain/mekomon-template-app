@@ -40,7 +40,8 @@ function aiAnyAuto() { return aiDefaultOn() || aiAutoList().length > 0; }
 function isAutoInvoiceCustomer(id) { id = Number(id); return aiDefaultOn() ? !aiOffList().includes(id) : aiAutoList().includes(id); }
 function _aiEmailOk(em) { return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(em || '').trim()); }
 function _aiNet(a) { return Math.max(0, (Number(a.price) || 0) - (Number(a.discount) || 0)); }
-function _aiOpen(a) { return _aiNet(a) > 0 && !['invoiced', 'paid'].includes(a.deal_stage); }
+// מודעה ששויכה לחוזה (ads.contract_id) — החיוב שלה עובר דרך החוזה, לא בחשבונית לגיליון
+function _aiOpen(a) { return _aiNet(a) > 0 && !['invoiced', 'paid'].includes(a.deal_stage) && !a.contract_id; }
 
 async function toggleAutoInvoice(id) {
   id = Number(id);
@@ -103,6 +104,38 @@ async function _aiPaidAdIds(adIds) {
   return out;
 }
 
+/* לקוחות שהחיוב שלהם עובר דרך חוזה פעיל / הוראת קבע / חיוב אשראי חודשי —
+   לא מפיקים להם חשבון עסקה אוטומטי על גיליון בודד (גם אם המודעה לא שויכה
+   לחוזה). חבילה שכל הפרסומים שלה נוצלו לא עוצרת. מחזיר { cid: סיבה }. */
+async function _aiContractHold(ids) {
+  const out = {};
+  if (!ids.length) return out;
+  let cts = [];
+  try { cts = (await db.from('contracts').select('*').in('customer_id', ids).eq('active', true)).data || []; } catch (e) { }
+  if (cts.length) {
+    const used = {};
+    try {
+      const rows = (await db.from('ads').select('contract_id,status').in('contract_id', cts.map(c => c.id)).not('status', 'in', '("cancelled","rejected")')).data || [];
+      rows.forEach(r => { used[r.contract_id] = (used[r.contract_id] || 0) + 1; });
+    } catch (e) { }
+    for (const ct of cts) {
+      const total = Number(ct.total_inserts) || 0;
+      const u = (used[ct.id] || 0) + (Number(ct.used_offset) || 0);
+      if (!ct.is_standing_order && total > 0 && u >= total) continue;
+      const cid = Number(ct.customer_id);
+      if (!out[cid]) out[cid] = ct.is_standing_order ? 'ללקוח הוראת קבע פעילה' : 'ללקוח חוזה פעיל' + (total ? ' (' + u + ' מתוך ' + total + ')' : '');
+    }
+  }
+  try {
+    const rc = (await db.from('recurring_card_charges').select('customer_id').in('customer_id', ids).eq('active', true)).data || [];
+    rc.forEach(r => { const cid = Number(r.customer_id); if (!out[cid]) out[cid] = 'ללקוח חיוב אשראי חודשי פעיל'; });
+  } catch (e) { }
+  return out;
+}
+function _aiHoldRow(cid, name, why, what) {
+  return { cid, name, st: 'hold', what, why: why + ' — החיוב דרך החוזה, לא הופק חשבון לגיליון. מודעה מחוץ לחוזה — להפיק ידנית' };
+}
+
 /* ---------- לקוחות לפי גיליון ---------- */
 async function _aiRunIssue(issue, custs, res) {
   const ids = Object.keys(custs).map(Number).filter(cid => !(typeof isMonthlyCustomer === 'function' && isMonthlyCustomer(cid)));
@@ -117,10 +150,12 @@ async function _aiRunIssue(issue, custs, res) {
   } catch (e) { }
   const docDate = (issue.print_date || issue.publish_date || today()).slice(0, 10);
   const paidAds = await _aiPaidAdIds((ads || []).filter(_aiOpen).map(a => a.id));
+  const hold = await _aiContractHold(Object.keys(byCust).map(Number));
   for (const cid of Object.keys(byCust).map(Number)) {
     const cust = custs[cid] || { id: cid };
     const name = cust.name || nameOf('customers', cid);
     const open0 = byCust[cid].filter(_aiOpen);
+    if (hold[cid]) { if (open0.length) res.push(_aiHoldRow(cid, name, hold[cid], 'גיליון ' + issue.issue_number)); continue; }
     const open = open0.filter(a => !paidAds.has(a.id));
     const meta = { k: 'iss' + issue.id + '-c' + cid, what: 'גיליון ' + issue.issue_number, ad_ids: open0.map(a => a.id) };
     if (!open.length) {
@@ -179,12 +214,14 @@ async function _aiRunMonthly(issue, custs, res) {
   const ads = await run(db.from('ads').select('*').in('issue_id', Object.keys(issMap).map(Number)).in('customer_id', ids).not('status', 'in', '("cancelled","rejected")'));
   const doneSet = await _mbDoneSet(ym);
   const paidAds = await _aiPaidAdIds((ads || []).filter(_aiOpen).map(a => a.id));
+  const hold = await _aiContractHold(ids);
   const docDate = _mbDocDate(ym);
   for (const cid of ids) {
     const cust = custs[cid] || { id: cid };
     const name = cust.name || nameOf('customers', cid);
     const cAds = (ads || []).filter(a => a.customer_id === cid);
     if (!cAds.length) continue;
+    if (hold[cid]) { if (cAds.some(_aiOpen)) res.push(_aiHoldRow(cid, name, hold[cid], 'חודשי ' + ym)); continue; }
     const isCenter = typeof ecIsCenter === 'function' && ecIsCenter(cid);
     const groups = isCenter ? ecCatKeys(cid) : ['regular'];
     for (const gk of groups) {
@@ -338,7 +375,7 @@ function autoInvoiceSettingsCard() {
   const off = aiOffList().length;
   return `<div class="card card-pad">
 <b>הפקת חשבוניות אוטומטית</b>
-<p class="muted" style="font-size:.82rem">חשבון עסקה (או חשבונית מס, לפי כרטיס הלקוח) מופק אוטומטית כשמסיימים "אמת מול מודפס" של גיליון; חשבונית מס קבלה מופקת אוטומטית כש"רישום תשלום" סוגר חוב של חשבון עסקה. מודעות שכבר הופקה עליהן חשבונית ידנית לא מחויבות שוב. כיבוי ללקוח מסוים — בכרטיס הלקוח.</p>
+<p class="muted" style="font-size:.82rem">חשבון עסקה (או חשבונית מס, לפי כרטיס הלקוח) מופק אוטומטית כשמסיימים "אמת מול מודפס" של גיליון; חשבונית מס קבלה מופקת אוטומטית כש"רישום תשלום" סוגר חוב של חשבון עסקה. מודעות שכבר הופקה עליהן חשבונית ידנית לא מחויבות שוב. לקוח עם חוזה פעיל, הוראת קבע או חיוב אשראי חודשי לא מקבל חשבון לגיליון בודד — החיוב שלו דרך החוזה. כיבוי ללקוח מסוים — בכרטיס הלקוח.</p>
 <label style="display:flex;gap:8px;align-items:center;margin-top:8px;cursor:pointer">
 <input type="checkbox" id="setAiDefault" ${on ? 'checked' : ''} onchange="autoInvoiceDefaultSave(this.checked)" style="width:18px;height:18px">
 פעיל לכל לקוח כברירת מחדל${on && off ? ' <span class="muted">(' + off + ' לקוחות כובו בכרטיס)</span>' : ''}
@@ -380,7 +417,7 @@ async function autoInvoiceAfterVerify(issue) {
   } catch (e) { res.push({ cid: 0, name: '—', st: 'fail', why: String(e && e.message || e) }); }
   try { await _aiSavePending(res); } catch (e) { console.error('auto-invoice pending', e); }
   if (!res.length) return `<div style="margin-top:12px;padding:10px;border-radius:10px;background:#f8fafc;border:1px solid var(--line,#e5e7eb);font-size:.88rem">⚡ חשבוניות אוטומטיות: אין חשבוניות חדשות להפקה בגיליון זה${ym ? ' (כולל חיוב חודשי ' + ym + ')' : ''}.</div>`;
-  const ico = { ok: '✅', nomail: '⚠️', skip: '⏭️', fail: '❌' };
+  const ico = { ok: '✅', nomail: '⚠️', skip: '⏭️', fail: '❌', hold: '📄' };
   const okN = res.filter(r => r.st === 'ok').length;
   const sum = res.filter(r => r.st === 'ok' || r.st === 'nomail').reduce((s, r) => s + (r.total || 0), 0);
   const rows = res.map(r => `<tr><td>${ico[r.st]} <a href="#" onclick="event.preventDefault();openCustomerCard(${r.cid})">${esc(r.name)}</a></td>
