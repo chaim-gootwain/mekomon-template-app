@@ -296,7 +296,10 @@ if (f.type === 'textarea') inp = `<textarea id="f_${f.name}" rows="${f.rows || 3
 else if (f.type === 'checkbox') inp = `<input type="checkbox" id="f_${f.name}" ${v ? 'checked' : ''} style="width:18px;height:18px">`;
 else if (f.type === 'select') {
 const opts = (typeof f.options === 'string'
-? cache[f.options].map(r => ({ v: r.id, t: f.options === 'issues' ? 'גיליון ' + r.issue_number : r.name }))
+? cache[f.options]
+  // סוכנים לא פעילים לא מוצעים לבחירה — אלא אם זה הערך הנוכחי של הרשומה
+  .filter(r => f.options !== 'agents' || r.active !== false || String(r.id) === String(v))
+  .map(r => ({ v: r.id, t: f.options === 'issues' ? 'גיליון ' + r.issue_number : r.name }))
 : f.options);
 inp = `<select id="f_${f.name}">` +
 (f.required ? (f.placeholder ? `<option value="">${esc(f.placeholder)}</option>` : '') : `<option value="">— ללא —</option>`) +
