@@ -8,9 +8,9 @@ import assert from 'assert';
 const rd = f => readFileSync(new URL('../js/' + f, import.meta.url), 'utf8');
 const stub = new Proxy(function () { return stub; }, { get: (t, k) => (k === Symbol.toPrimitive ? () => '' : stub), apply: () => stub });
 
-function setup({ settings = {}, customers, issues, ads, docs = [], charges = [], payments = [], role = 'admin' }) {
+function setup({ settings = {}, customers, issues, ads, docs = [], charges = [], payments = [], contracts = [], rcc = [], role = 'admin' }) {
   const calls = { inv: [], mail: [], clips: [], inter: [], upserts: [], updates: [] };
-  const tables = { customers, issues, ads, documents: docs, settings: [], charges, payments };
+  const tables = { customers, issues, ads, documents: docs, settings: [], charges, payments, contracts, recurring_card_charges: rcc };
   const db = {
     from(t) {
       const q = { rows: (tables[t] || []).map(r => ({ ...r })) };
@@ -270,3 +270,42 @@ const mkPay = () => ({
 }
 
 console.log('auto-invoice: all tests passed');
+
+// 12. לקוח עם חוזה פעיל / הוראת קבע / חיוב אשראי חודשי — לא מקבל חשבון עסקה על הגיליון
+//     (13.12.2026: גיליון 316 חויב בטעות ללקוחות חוזה). חבילה שנוצלה — לא עוצרת.
+{
+  const CUST12 = [
+    { id: 21, name: 'חוזה', email: 'c@x.co' },
+    { id: 22, name: 'הו"ק', email: 'h@x.co' },
+    { id: 23, name: 'אשראי', email: 'k@x.co' },
+    { id: 24, name: 'חבילה נוצלה', email: 'u@x.co' },
+    { id: 25, name: 'רגיל', email: 'r@x.co' },
+    { id: 26, name: 'מודעת חוזה', email: 'w@x.co' },
+    { id: 27, name: 'חוזה לא פעיל', email: 'z@x.co' },
+  ];
+  const ads12 = [
+    { id: 41, issue_id: 11, customer_id: 21, price: 350, discount: 0, status: 'published' },
+    { id: 42, issue_id: 11, customer_id: 22, price: 250, discount: 0, status: 'published' },
+    { id: 43, issue_id: 11, customer_id: 23, price: 200, discount: 0, status: 'published' },
+    { id: 44, issue_id: 11, customer_id: 24, price: 300, discount: 0, status: 'published' },
+    { id: 45, issue_id: 10, customer_id: 24, price: 300, discount: 0, status: 'published', contract_id: 504 },
+    { id: 46, issue_id: 11, customer_id: 25, price: 100, discount: 0, status: 'published' },
+    { id: 47, issue_id: 11, customer_id: 26, price: 400, discount: 0, status: 'published', contract_id: 999 },
+    { id: 48, issue_id: 11, customer_id: 27, price: 120, discount: 0, status: 'published' },
+  ];
+  const contracts = [
+    { id: 501, customer_id: 21, active: true, total_inserts: 6, used_offset: 0 },
+    { id: 502, customer_id: 22, active: true, is_standing_order: true, total_inserts: 4 },
+    { id: 504, customer_id: 24, active: true, total_inserts: 1, used_offset: 0 },
+    { id: 507, customer_id: 27, active: false, total_inserts: 6 },
+  ];
+  const { T, calls, tables } = setup({ settings: {}, customers: CUST12, issues: ISS, ads: ads12, contracts, rcc: [{ id: 1, customer_id: 23, active: true }] });
+  const html = await T.autoInvoiceAfterVerify(ISS[1]);
+  const billed = calls.inv.map(c => c.body.customer_id).sort();
+  assert.deepStrictEqual(billed, [24, 25, 27], 'only no-contract / used-up / inactive-contract customers billed');
+  assert.ok(!calls.mail.some(m => [21, 22, 23, 26].includes(m.body.customer_id)), 'no mail to contract customers');
+  assert.ok(html.includes('חוזה פעיל (0 מתוך 6)') && html.includes('הוראת קבע') && html.includes('חיוב אשראי'), 'summary explains holds');
+  const pend = JSON.parse((tables.settings.find(x => x.key === 'auto_invoice_pending') || { value: '[]' }).value);
+  assert.ok(!pend.some(p => [21, 22, 23].includes(Number(p.cid))), 'holds are not saved as pending reminders');
+}
+console.log('auto-invoice: contract hold OK');
