@@ -116,6 +116,11 @@ Deno.serve(async (req) => {
 
     const CRON_SECRET = Deno.env.get('CRON_SECRET') || '';
     const isScheduledCall = !!CRON_SECRET && timingSafeEqual(req.headers.get('x-cron-secret') || '', CRON_SECRET);
+    // קריאה מתוזמנת עם כותרת x-cron-secret שלא עברה: מחזירים סיבה ברורה
+    // (בלי לחשוף ערכים), כדי שיהיה אפשר לדעת אם הסוד חסר בפונקציה או שונה.
+    if (!isScheduledCall && req.headers.get('x-cron-secret')) {
+      return json({ error: CRON_SECRET ? 'סוד התזמון לא תואם ל-CRON_SECRET של הפונקציה' : 'CRON_SECRET לא מוגדר בסודות הפונקציה' }, 401);
+    }
     if (!isScheduledCall) {
       const caller = createClient(SUPABASE_URL, ANON, { global: { headers: { Authorization: req.headers.get('Authorization') || '' } } });
       const { data: { user }, error } = await caller.auth.getUser();
