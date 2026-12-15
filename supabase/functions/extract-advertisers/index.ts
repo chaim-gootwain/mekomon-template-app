@@ -77,7 +77,25 @@ function extractJson(text: unknown) {
   if (fence) t = fence[1].trim();
   const s = t.indexOf('{'), e = t.lastIndexOf('}');
   if (s === -1 || e <= s) return null;
-  try { return JSON.parse(t.slice(s, e + 1)); } catch (_) { return null; }
+  try { return JSON.parse(t.slice(s, e + 1)); } catch (_) { return salvageAds(t); }
+}
+
+/* תשובה שנקטעה באמצע (עמוד צפוף שחרג ממגבלת האורך) — מצילים את כל המודעות
+   שהושלמו במלואן, במקום לזרוק את כל העמוד */
+function salvageAds(t: string) {
+  const k = t.indexOf('"ads"'); if (k === -1) return null;
+  const a = t.indexOf('[', k); if (a === -1) return null;
+  const ads: unknown[] = [];
+  let depth = 0, inStr = false, esc = false, start = -1;
+  for (let i = a + 1; i < t.length; i++) {
+    const ch = t[i];
+    if (inStr) { if (esc) esc = false; else if (ch === '\\') esc = true; else if (ch === '"') inStr = false; continue; }
+    if (ch === '"') { inStr = true; continue; }
+    if (ch === '{') { if (depth === 0) start = i; depth++; }
+    else if (ch === '}') { depth--; if (depth === 0 && start !== -1) { try { ads.push(JSON.parse(t.slice(start, i + 1))); } catch (_) { } start = -1; } }
+    else if (ch === ']' && depth === 0) break;
+  }
+  return ads.length ? { ads, truncated: true } : null;
 }
 const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 300) : null);
 const clamp01 = (n: unknown) => Math.max(0, Math.min(1, Number(n) || 0));
@@ -173,7 +191,7 @@ Deno.serve(async (req: Request) => {
       headers: { 'x-api-key': API_KEY, 'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model: MODEL,
-        max_tokens: 8000,
+        max_tokens: 16000,
         // חילוץ פשוט — מאמץ נמוך (פחות טוקני חשיבה)
         output_config: { effort: 'low' },
         // ההוראות זהות בכל עמודי הקובץ → נשמרות במטמון: מחיר מלא פעם אחת,
@@ -196,7 +214,7 @@ Deno.serve(async (req: Request) => {
     const raw = extractJson(content);
     if (!raw || !Array.isArray(raw.ads)) return json({ error: 'הזיהוי לא החזיר JSON תקין' }, 422);
     const ads = mergeSameAdvertiser(raw.ads.map(normalizeAd).filter(Boolean));
-    return json({ ok: true, ads, usage: resp.usage || null });
+    return json({ ok: true, ads, truncated: !!raw.truncated || resp.stop_reason === 'max_tokens', usage: resp.usage || null });
   } catch (e) {
     return json({ error: e instanceof Error ? e.message : String(e) }, 500);
   }

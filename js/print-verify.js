@@ -147,7 +147,13 @@ async function _pvThumb(N) {
   return out.toDataURL('image/jpeg', 0.7);
 }
 
-function _pvOpenPage(p) { const st = _pvState; if (!st) return; st.page = p; _pvRender(); }
+function _pvOpenPage(p) {
+  const st = _pvState; if (!st) return;
+  // שומרים את מיקום הגלילה ברשת כדי ש"חזרה לרשת" תחזיר לאותו מקום
+  const g = document.getElementById('pvGrid'), m = document.getElementById('viewModal');
+  st.gridScroll = g ? g.scrollTop : 0; st.modalScroll = m ? m.scrollTop : 0;
+  st.page = p; _pvRender();
+}
 
 /* מסך רשת: תמונות של כל העמודים + מה שהעימוד מצפה. לוחצים רק על מה שצריך תיקון */
 async function _pvRenderGrid() {
@@ -157,7 +163,8 @@ async function _pvRenderGrid() {
   for (let p = 1; p <= st.pageCount; p++) {
     const exp = st.ads.filter(a => a.page_number === p);
     const names = exp.map(a => esc(nameOf('customers', a.customer_id))).join(' · ') || '—';
-    cells += `<div onclick="_pvOpenPage(${p})" style="cursor:pointer;border:1px solid var(--line,#e5e7eb);border-radius:10px;overflow:hidden;background:#fff">
+    const last = st.lastViewed === p;
+    cells += `<div id="pvcell_${p}" onclick="_pvOpenPage(${p})" style="cursor:pointer;border:${last ? '2px solid @@COLOR_BRAND@@' : '1px solid var(--line,#e5e7eb)'};border-radius:10px;overflow:hidden;background:#fff">
       <div id="pvth_${p}" style="height:150px;background:#f1f5f9;display:flex;align-items:center;justify-content:center"><span class="muted" style="font-size:.72rem">טוען…</span></div>
       <div style="padding:6px 8px"><div style="font-weight:700;color:@@COLOR_BRAND@@">עמוד ${p}</div><div class="muted" style="font-size:.74rem;max-height:34px;overflow:hidden">${names}</div></div>
     </div>`;
@@ -165,12 +172,23 @@ async function _pvRenderGrid() {
   document.getElementById('viewModal').innerHTML = `
     <h3>🖨️ אימות גיליון ${st.issue.issue_number} — סקירת עמודים</h3>
     <p class="muted" style="font-size:.83rem;margin-top:-6px">השווה כל תמונה למה שהעימוד מצפה (למטה). לחץ רק על עמוד שצריך תיקון.</p>
-    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;max-height:64vh;overflow:auto">${cells}</div>
+    <div id="pvGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;max-height:64vh;overflow:auto">${cells}</div>
     <div class="m-actions" style="margin-top:12px">
       <button class="btn" onclick="_pvFinish()">סיום ושמירה</button>
       <button class="btn btn-ghost" onclick="document.getElementById('viewBack').classList.remove('open')">סגירה</button>
     </div>`;
   document.getElementById('viewBack').classList.add('open');
+  // חזרה לאותו מקום ברשת (ואם עברנו עמודים עם "הבא" — לוודא שהעמוד האחרון שנצפה גלוי)
+  {
+    const g = document.getElementById('pvGrid'), m = document.getElementById('viewModal');
+    if (g && st.gridScroll != null) g.scrollTop = st.gridScroll;
+    if (m && st.modalScroll != null) m.scrollTop = st.modalScroll;
+    const c = st.lastViewed && document.getElementById('pvcell_' + st.lastViewed);
+    if (g && c) {
+      const top = c.offsetTop - g.offsetTop;
+      if (top < g.scrollTop || top + c.offsetHeight > g.scrollTop + g.clientHeight) g.scrollTop = Math.max(0, top - 10);
+    }
+  }
   for (let p = 1; p <= st.pageCount; p++) {
     try {
       const url = st.thumbs[p] || (st.thumbs[p] = await _pvThumb(p));
@@ -198,6 +216,7 @@ async function _pvPageBlob(N) {
 
 async function _pvRender() {
   const st = _pvState; if (!st) return; const p = st.page;
+  st.lastViewed = p;
   if (st.url) { try { URL.revokeObjectURL(st.url); } catch (e) { } st.url = null; }
   const expected = st.ads.filter(a => a.page_number === p);
   const rows = expected.map(a => `

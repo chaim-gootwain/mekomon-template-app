@@ -53,12 +53,12 @@ Pages.leads = {
     } catch (e) { /* הפונקציה עוד לא קיימת במופע הזה */ }
 
     const scopeBar = isAdmin()
-      ? `<select id="leadAgentFilter" onchange="leadsDraw()">
+      ? `<select id="leadAgentFilter" onchange="leadsDraw();leadPhoneHitDraw((document.getElementById('leadSearch')?.value||'').trim())">
            <option value="">כל הסוכנים</option>
            <option value="__none__">— ללא שיוך (מאגר) —</option>
            ${agentFilterOptions('', _leads.map(l => l.agent_id))}
          </select>`
-      : `<select id="leadScope" onchange="leadsDraw()">
+      : `<select id="leadScope" onchange="leadsDraw();leadPhoneHitDraw((document.getElementById('leadSearch')?.value||'').trim())">
            <option value="mine">הלידים שלי</option>
            <option value="pool">מאגר ללא שיוך</option>
            <option value="mine_pool">שלי + מאגר</option>
@@ -80,7 +80,7 @@ Pages.leads = {
       <div class="filter-bar">
         <input id="leadSearch" placeholder="חיפוש..." oninput="leadsDraw();leadPhoneHitDraw(this.value.trim())" style="min-width:200px">
         ${scopeBar}
-        <select id="leadShowClosed" onchange="leadsDraw()">
+        <select id="leadShowClosed" onchange="leadsDraw();leadPhoneHitDraw((document.getElementById('leadSearch')?.value||'').trim())">
           <option value="open">פתוחים בלבד</option>
           <option value="all">כולל סגורים</option>
         </select>
@@ -141,8 +141,8 @@ async function leadPhoneHitDraw(term) {
   const box = document.getElementById('leadPhoneHit');
   if (!box) return;
   const digits = leadSearchDigits(term);
-  if (!digits) { box.innerHTML = ''; return; }
   const agentName = id => (cache.agents.find(a => a.id === id) || {}).name;
+  if (!digits) { box.innerHTML = leadNameHitHtml(term, agentName); return; }
   const hits = _leads.filter(l => (isAdmin() || !l.pending_delete) && normPhone(l.phone).includes(digits)).slice(0, 5);
   const banner = (cls, html) => `<div class="card" style="margin:8px 0;padding:10px 14px;border-inline-start:4px solid var(--${cls === 'found' ? 'danger' : 'brand'})">${html}</div>`;
   if (hits.length) {
@@ -170,6 +170,26 @@ async function leadPhoneHitDraw(term) {
   box.innerHTML = dup
     ? banner('found', `👥 אין ליד עם המספר — אבל הוא קיים <b>כלקוח</b>: "${esc(dup.name)}"${dup.mine ? ' (אצלך)' : ''}`)
     : banner('no', '✅ המספר לא קיים במערכת — אין ליד ואין לקוח עם המספר הזה');
+}
+
+/* חיפוש לפי שם: אם יש לידים בשם הזה שלא מוצגים בתצוגה הנוכחית
+   (של סוכן אחר, במאגר, או סגורים) — מראים איפה הם, כדי ש"כבר קיים" לא יישאר בלי תשובה */
+function leadNameHitHtml(term, agentName) {
+  const t = (term || '').trim();
+  if (t.length < 2) return '';
+  const shown = new Set(leadsFiltered().map(l => l.id));
+  const hidden = _leads.filter(l => (isAdmin() || !l.pending_delete) && !shown.has(l.id) && (l.name || '').includes(t)).slice(0, 8);
+  if (!hidden.length) return '';
+  const mine = myAgentId();
+  return `<div class="card" style="margin:8px 0;padding:10px 14px;border-inline-start:4px solid var(--brand)">
+    <b>🔎 נמצא${hidden.length > 1 ? 'ו ' + hidden.length + ' לידים' : ' ליד'} בשם הזה שלא מוצג${hidden.length > 1 ? 'ים' : ''} כאן:</b>` +
+    hidden.map(l => {
+      const owner = l.agent_id ? (l.agent_id === mine ? 'אצלך' : 'אצל ' + (agentName(l.agent_id) || 'סוכן אחר')) : 'במאגר ללא שיוך';
+      const closed = ['won', 'lost'].includes(l.status) ? ' · סגור' : '';
+      return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px">
+        <b>${esc(l.name)}</b>${l.phone ? ` · <span dir="ltr">${esc(l.phone)}</span>` : ''} · ${esc(owner)}${closed} · ${pill('lead', l.status)}
+        <button class="btn btn-sm" onclick="openLeadCard(${l.id})">פתח</button></div>`;
+    }).join('') + `</div>`;
 }
 
 function leadsDraw() {
