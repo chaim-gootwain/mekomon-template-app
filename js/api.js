@@ -101,7 +101,16 @@ return _custColsReady;
    customers" (19.11.2026). לכן: RPC ‏customer_insert (security invoker — אותם כללי
    גישה ו-RLS של המשתמש) שמחזיר רק id, ואז טעינה בעמודות המותרות.
    מופע בלי המיגרציה — נפילה לדרך הישנה. מחזיר { data, error } כמו supabase. */
+/* רשומת לקוח לשמירה: מוריד שדות שהעמודה שלהם עוד לא קיימת במופע
+   (למשל weekly_reminder לפני שהורצה המיגרציה), כדי שעריכת לקוח לא תיפול. */
+async function custCleanRec(rec) {
+const have = (await _custCols()).split(','), known = _custAllCols.split(',');
+const out = {};
+for (const k in rec) if (have.includes(k) || !known.includes(k)) out[k] = rec[k];
+return out;
+}
 async function custInsert(rec) {
+rec = await custCleanRec(rec);
 const r = await db.rpc('customer_insert', { p: rec });
 if (r.error) {
   const m = String(r.error.message || '') + ' ' + String(r.error.code || '');

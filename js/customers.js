@@ -264,7 +264,7 @@ if (!c) { toast('הלקוח לא נמצא', true); return; }
 document.getElementById('viewBack').classList.remove('open');
 openForm('עריכת לקוח — ' + c.name, custFields(), c, async (rec) => {
 const _changes = _custDiff(c, rec);
-await run(db.from('customers').update(rec).eq('id', id));
+await run(db.from('customers').update(await custCleanRec(rec)).eq('id', id));
 if (_changes.length) { try { await addInteraction('customer', id, '✏️ עריכה: ' + _changes.join(' · ')); } catch (e) { } }
 await refreshCache();
 toast('נשמר');
