@@ -1346,7 +1346,7 @@ function weeklyReminderCard() {
 <button class="btn btn-sm btn-ghost" onclick="weeklyReminderTest(this)">✉️ שליחת מייל בדיקה</button>
 </div>
 <div id="wrList" style="margin-top:8px"></div>
-<p class="muted" style="font-size:.78rem;margin-top:6px">דורש הרצת המיגרציה 2026-12-15_weekly_reminders.sql ותזמון הפונקציה weekly-reminders פעם בשעה (Supabase → Cron, כמו committee-digest). לא נשלח בשבת, ולא פעמיים לאותו לקוח באותו יום. כל מייל נרשם ביומן הלקוח.</p>
+<p class="muted" style="font-size:.78rem;margin-top:6px">דורש הרצת המיגרציות 2026-12-15_weekly_reminders.sql ו-2026-12-16_weekly_reminder_email.sql ותזמון הפונקציה weekly-reminders פעם בשעה (Supabase → Cron, כמו committee-digest). לא נשלח בשבת, ולא פעמיים לאותו לקוח באותו יום. כל מייל נרשם ביומן הלקוח.</p>
 </div>`;
 }
 

@@ -84,6 +84,14 @@ function shabbatNow() {
   return (day === 5 && hour >= 14) || (day === 6 && hour < 21);
 }
 // מילוי משתנים; שורה שהכילה משתנה וכל המשתנים שבה ריקים — נמחקת
+// לאיזו כתובת נשלחת התזכורת: כתובת התזכורת הייעודית אם הוזנה ותקינה,
+// אחרת כתובת המייל הרגילה של הלקוח.
+export function reminderTo(c) {
+  const own = String((c && c.weekly_reminder_email) || '').trim();
+  if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(own)) return own;
+  return String((c && c.email) || '').trim();
+}
+
 export function render(tpl, vars) {
   return String(tpl || '').split('\n').map((line) => {
     const keys = [...line.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).filter((k) => k in vars);
@@ -167,9 +175,14 @@ Deno.serve(async (req) => {
       return json({ ...r, test: true, to: testTo, subject: msg.subject, text: msg.text });
     }
 
-    const { data: custs, error: cErr } = await svc.from('customers')
-      .select('id,name,contact_person,email,weekly_reminder_slot,weekly_reminder_last_at')
-      .eq('weekly_reminder', true).order('name');
+    // weekly_reminder_email נוספה במיגרציה נפרדת; אם עוד לא הורצה, ממשיכים בלי
+    const COLS = 'id,name,contact_person,email,weekly_reminder_slot,weekly_reminder_last_at';
+    let { data: custs, error: cErr } = await svc.from('customers')
+      .select(COLS + ',weekly_reminder_email').eq('weekly_reminder', true).order('name');
+    if (cErr && /weekly_reminder_email/.test(cErr.message || '')) {
+      ({ data: custs, error: cErr } = await svc.from('customers')
+        .select(COLS).eq('weekly_reminder', true).order('name'));
+    }
     if (cErr) return json({ ok: false, error: cErr.message }, 500);
 
     const nowIL = israelNow();
@@ -189,7 +202,7 @@ Deno.serve(async (req) => {
         ok: true, dry: true, enabled: st.weekly_reminder_enabled === '1',
         issue: issueTxt, deadline: deadlineTxt,
         sample: build((custs || [])[0] || { name: 'לקוח לדוגמה' }),
-        subscribers: (custs || []).map((c) => ({ id: c.id, name: c.name, email: c.email || null, slot: slotTxt(slotOf(c)), last_at: c.weekly_reminder_last_at })),
+        subscribers: (custs || []).map((c) => ({ id: c.id, name: c.name, email: reminderTo(c) || null, slot: slotTxt(slotOf(c)), last_at: c.weekly_reminder_last_at })),
         due_now: due.map((c) => c.id)
       });
     }
@@ -197,7 +210,7 @@ Deno.serve(async (req) => {
     let sent = 0; const errors = [];
     for (const c of due) {
       const stamp = { weekly_reminder_last_at: new Date().toISOString() };
-      const to = String(c.email || '').trim();
+      const to = reminderTo(c);
       if (!EMAIL_RE.test(to)) {
         // אין מייל — לא נשלח; נרשם כדי לא לנסות שוב באותה שעה
         await svc.from('customers').update(stamp).eq('id', c.id);
