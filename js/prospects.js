@@ -132,6 +132,7 @@ function psDrawProgress() {
         · ${s.stats.winback} לקוחות עבר
         · ${s.stats.existing.length} כבר במערכת
         · ${s.stats.filtered} סוננו
+        ${s.stats.truncated ? `· <span style="color:#b45309" title="עמוד צפוף מאוד — חלק מהמודעות בסופו אולי לא זוהו">${s.stats.truncated} חלקי עמוד צפופים (ייתכן שחסרות מודעות)</span>` : ''}
         ${s.stats.failedPages.length ? `· <span style="color:var(--danger)">${s.stats.failedPages.length} עמודים נכשלו (${s.stats.failedPages.join(', ')})</span>` : ''}
       </div>
       ${s.stats.failedPages.length && s.stats.lastErr ? `<div style="margin-top:6px;font-size:.85rem;color:var(--danger)">סיבת הכישלון: ${esc(psErrHe(s.stats.lastErr))}</div>` : ''}
@@ -247,14 +248,29 @@ async function psScanPage(doc, pageNum) {
   hctx.fillStyle = '#fff'; hctx.fillRect(0, 0, hi.width, hi.height);
   await page.render({ canvasContext: hctx, viewport: vp }).promise;
 
-  const k = 1568 / Math.max(hi.width, hi.height);
-  const lo = document.createElement('canvas');
-  lo.width = Math.round(hi.width * k); lo.height = Math.round(hi.height * k);
-  lo.getContext('2d').drawImage(hi, 0, 0, lo.width, lo.height);
-  const b64 = lo.toDataURL('image/jpeg', 0.85).split(',')[1];
-
-  const ads = await psExtract(b64);
-  lo.width = lo.height = 0; // שחרור זיכרון
+  // עמוד PDF רחב = כפולה (שני עמודי עיתון זה לצד זה). בהקטנה ל-1568px מודעות קטנות
+  // ומודעות לוח נעשות קטנות מדי לקריאה — לכן כל חצי נשלח לזיהוי בנפרד,
+  // ומיקום המודעה (bbox) מתורגם חזרה לעמוד המלא.
+  const spread = base.width > base.height * 1.15;
+  const parts = spread ? [[0, 0.5], [0.5, 1]] : [[0, 1]];
+  const ads = [];
+  for (const [fx0, fx1] of parts) {
+    const sx = Math.round(fx0 * hi.width), sw = Math.round((fx1 - fx0) * hi.width);
+    const k = 1568 / Math.max(sw, hi.height);
+    const lo = document.createElement('canvas');
+    lo.width = Math.round(sw * k); lo.height = Math.round(hi.height * k);
+    lo.getContext('2d').drawImage(hi, sx, 0, sw, hi.height, 0, 0, lo.width, lo.height);
+    const b64 = lo.toDataURL('image/jpeg', 0.85).split(',')[1];
+    lo.width = lo.height = 0; // שחרור זיכרון
+    const part = await psExtract(b64);
+    for (const ad of part) {
+      if (Array.isArray(ad.bbox) && ad.bbox.length === 4 && spread) {
+        const w = fx1 - fx0;
+        ad.bbox = [fx0 + ad.bbox[0] * w, ad.bbox[1], fx0 + ad.bbox[2] * w, ad.bbox[3]];
+      }
+      ads.push(ad);
+    }
+  }
   // ההחלטות והשמירות — בתור אחד; העלאת צילומי המודעות — אחר כך, במקביל
   const jobs = [];
   await psSerial(async () => {
@@ -299,7 +315,10 @@ async function psExtract(b64) {
   for (let attempt = 0; attempt < 5; attempt++) {
     if (_psScan && _psScan.cancel) break;
     let { data, error } = await db.functions.invoke('extract-advertisers', { body });
-    if (!error && data && data.ok) return data.ads || [];
+    if (!error && data && data.ok) {
+      if (data.truncated && _psScan) _psScan.stats.truncated = (_psScan.stats.truncated || 0) + 1;
+      return data.ads || [];
+    }
     // בשגיאת HTTP ‏supabase-js מחזיר data=null — קוראים את גוף התשובה מ-error.context
     if (error && !data && error.context && typeof error.context.json === 'function') {
       try { data = await error.context.json(); } catch (e) { }
