@@ -1301,6 +1301,122 @@ async function issueRemindersToggle(on) {
 
 
 /* ============================================================
+   מייל תזכורת שבועי אוטומטי ללקוח (15.12.2026)
+   ------------------------------------------------------------
+   לקוח שסומן "תזכורת שבועית במייל" (טופס הלקוח) מקבל פעם בשבוע,
+   ביום ובשעה שלו (או ברירת המחדל כאן — שלישי 20:00), מייל מתיבת
+   העיתון שמבקש עדכון לגבי המודעות של השבוע. השליחה עצמה בשרת:
+   Edge Function ‏weekly-reminders (cron פעם בשעה) ← send-email.
+   הכרטיס כאן: מתג ראשי, ברירת מחדל ליום/שעה, עריכת הנוסח, רשימת
+   המנויים ומייל בדיקה. נוסחי ברירת המחדל זהים לאלה שבפונקציה.
+   ============================================================ */
+const WR_DEFAULT_TIME = 'שלישי 20:00';
+const WR_DEFAULT_SUBJECT = 'נשמח לעדכון לגבי המודעות של השבוע — @@PAPER_NAME@@';
+const WR_DEFAULT_BODY = 'שלום {name},\n\nמקווים שהשבוע עובר עליך טוב.\nאנחנו כבר מתחילים לעבוד על {issue}, ונשמח לעדכון ממך לגבי המודעות של השבוע: יש מודעה חדשה, שינוי במודעה הקיימת, או שהשבוע מדלגים?\nסגירת המודעות: {deadline}\n\nאפשר פשוט להשיב למייל הזה, ואנחנו נדאג לכל השאר.\n\nתודה רבה ושבוע טוב,\n{sign}';
+const WR_DEFAULT_SIGN = 'הצוות של @@PAPER_NAME@@';
+
+function _wrOn() { return String((cache.settings || {}).weekly_reminder_enabled || '0') === '1'; }
+
+function weeklyReminderCard() {
+  const s = cache.settings || {};
+  const me = (typeof session !== 'undefined' && session && session.user && session.user.email) || '';
+  return `
+<div class="card card-pad">
+<b>📧 מייל תזכורת שבועי ללקוח</b>
+<p class="muted" style="font-size:.82rem">לקוחות שסימנת בטופס הלקוח "תזכורת שבועית במייל" מקבלים פעם בשבוע, מתיבת העיתון, מייל שמבקש עדכון לגבי המודעות של השבוע. הם פשוט משיבים למייל. אפשר לקבוע ללקוח יום ושעה משלו בטופס שלו.</p>
+<label style="display:flex;gap:8px;align-items:center;margin-top:8px;cursor:pointer">
+<input type="checkbox" ${_wrOn() ? 'checked' : ''} onchange="weeklyReminderToggle(this.checked)" style="width:18px;height:18px">
+שליחה אוטומטית פעילה במופע הזה
+</label>
+<div class="grid2" style="margin-top:10px">
+<div class="field"><label>יום ושעה כברירת מחדל (שעון ישראל)</label>
+<input id="wrTime" value="${esc(s.weekly_reminder_time || WR_DEFAULT_TIME)}" placeholder="שלישי 20:00"></div>
+<div class="field"><label>חתימה</label>
+<input id="wrSign" value="${esc(s.weekly_reminder_sign || WR_DEFAULT_SIGN)}"></div>
+</div>
+<div class="field"><label>נושא</label>
+<input id="wrSubject" value="${esc(s.weekly_reminder_subject || WR_DEFAULT_SUBJECT)}"></div>
+<div class="field"><label>נוסח המייל</label>
+<textarea id="wrBody" rows="10">${esc(s.weekly_reminder_body || WR_DEFAULT_BODY)}</textarea></div>
+<p class="muted" style="font-size:.78rem">משתנים: {name} שם הלקוח או איש הקשר · {issue} הגיליון הקרוב · {deadline} סגירת המודעות · {sign} החתימה. שורה שהמשתנה בה ריק (למשל אין דדליין) יורדת מהמייל.</p>
+<div class="m-actions" style="margin-top:8px;flex-wrap:wrap">
+<button class="btn btn-sm" onclick="weeklyReminderSave()">שמירה</button>
+<button class="btn btn-sm btn-ghost" onclick="weeklyReminderList(this)">👥 מי מקבל ומתי</button>
+<input id="wrTestTo" dir="ltr" value="${esc(me)}" placeholder="כתובת לבדיקה" style="max-width:220px">
+<button class="btn btn-sm btn-ghost" onclick="weeklyReminderTest(this)">✉️ שליחת מייל בדיקה</button>
+</div>
+<div id="wrList" style="margin-top:8px"></div>
+<p class="muted" style="font-size:.78rem;margin-top:6px">דורש הרצת המיגרציה 2026-12-15_weekly_reminders.sql ותזמון הפונקציה weekly-reminders פעם בשעה (Supabase → Cron, כמו committee-digest). לא נשלח בשבת, ולא פעמיים לאותו לקוח באותו יום. כל מייל נרשם ביומן הלקוח.</p>
+</div>`;
+}
+
+async function weeklyReminderToggle(on) {
+  await run(db.from('settings').upsert({ key: 'weekly_reminder_enabled', value: on ? '1' : '0' }));
+  cache.settings.weekly_reminder_enabled = on ? '1' : '0';
+  toast(on ? 'התזכורת השבועית הופעלה' : 'התזכורת השבועית כובתה');
+}
+
+async function weeklyReminderSave() {
+  const v = id => (document.getElementById(id)?.value || '').trim();
+  const time = v('wrTime');
+  if (time && !_wrParseSlot(time)) { toast('יום ושעה לא תקינים — למשל "שלישי 20:00"', true); return; }
+  // ערך זהה לברירת המחדל נשמר ריק, כדי ששיפור עתידי בנוסח ברירת המחדל יגיע גם לכאן
+  const keep = (val, def) => (val === def ? '' : val);
+  const updates = [
+    { key: 'weekly_reminder_time', value: time || WR_DEFAULT_TIME },
+    { key: 'weekly_reminder_sign', value: keep(v('wrSign'), WR_DEFAULT_SIGN) },
+    { key: 'weekly_reminder_subject', value: keep(v('wrSubject'), WR_DEFAULT_SUBJECT) },
+    { key: 'weekly_reminder_body', value: keep((document.getElementById('wrBody')?.value || '').replace(/\r/g, '').trim(), WR_DEFAULT_BODY) },
+  ];
+  for (const u of updates) { await run(db.from('settings').upsert(u)); cache.settings[u.key] = u.value; }
+  toast('נשמר');
+}
+
+/* "שלישי 20:00" / "יום שלישי 20:00" → {day, hour}; לא תקין → null (זהה לפונקציה) */
+function _wrParseSlot(s) {
+  const days = { 'ראשון': 0, 'שני': 1, 'שלישי': 2, 'רביעי': 3, 'חמישי': 4, 'שישי': 5, 'שבת': 6 };
+  const m = String(s || '').trim().replace(/^יום\s+/, '').match(/^(\S+)\s+(\d{1,2})(?::(\d{2}))?$/);
+  if (!m || !(m[1] in days)) return null;
+  const hour = Number(m[2]);
+  return hour <= 23 ? { day: days[m[1]], hour } : null;
+}
+
+async function weeklyReminderList(btn) {
+  const box = document.getElementById('wrList');
+  if (btn) btn.disabled = true;
+  try {
+    const { data, error } = await db.functions.invoke('weekly-reminders', { body: { dry: true } });
+    if (error) throw error;
+    if (!data?.ok) throw new Error(data?.error || 'שגיאה');
+    const subs = data.subscribers || [];
+    box.innerHTML = subs.length ? `<div class="table-wrap"><table class="data">
+      <thead><tr><th>לקוח</th><th>מייל</th><th>מתי</th><th>נשלח לאחרונה</th></tr></thead><tbody>
+      ${subs.map(c => `<tr style="cursor:pointer" onclick="openCustomerCard(${c.id})"><td><b>${esc(c.name)}</b></td>
+        <td dir="ltr">${c.email ? esc(c.email) : '<span style="color:#b91c1c">אין מייל</span>'}</td>
+        <td>${esc(c.slot)}</td><td>${c.last_at ? heDateTime(c.last_at) : '—'}</td></tr>`).join('')}
+      </tbody></table></div>
+      <p class="muted" style="font-size:.78rem">${data.enabled ? '' : '⚠️ המתג הראשי כבוי — שום מייל לא יוצא. '}הגיליון שייכנס למייל: ${esc(data.issue)}${data.deadline ? ' · סגירה ' + esc(data.deadline) : ''}</p>`
+      : '<p class="muted">עוד לא סומן אף לקוח. מסמנים "תזכורת שבועית במייל" בטופס הלקוח.</p>';
+  } catch (e) { box.innerHTML = `<p style="color:#b91c1c">לא הצלחתי לטעון: ${esc(e.message || e)}</p>`; }
+  if (btn) btn.disabled = false;
+}
+
+async function weeklyReminderTest(btn) {
+  const to = (document.getElementById('wrTestTo')?.value || '').trim();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) { toast('צריך כתובת מייל לבדיקה', true); return; }
+  if (btn) { btn.disabled = true; btn.textContent = 'שולח...'; }
+  try {
+    await weeklyReminderSave();
+    const { data, error } = await db.functions.invoke('weekly-reminders', { body: { test_to: to } });
+    if (error) throw error;
+    if (data?.ok) toast('מייל בדיקה נשלח ל-' + to);
+    else toast('לא נשלח: ' + (data?.error || 'שגיאה'), true);
+  } catch (e) { toast('שגיאה בשליחה: ' + (e.message || e), true); }
+  if (btn) { btn.disabled = false; btn.textContent = '✉️ שליחת מייל בדיקה'; }
+}
+
+
+/* ============================================================
    מודעות מערכת קבועות (🔁)
    ------------------------------------------------------------
    רשימה בטבלת recurring_ads: מודעות מערכת (תורנויות, זמנים, טורים

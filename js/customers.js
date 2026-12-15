@@ -173,6 +173,8 @@ const CUSTOMER_FIELDS = [
 { name: 'whatsapp', label: 'וואטסאפ / טלפון נוסף', dir: 'ltr' },
 { name: 'email', label: 'אימייל', dir: 'ltr' },
 { name: 'mailing_list', label: '📧 רשימת תפוצה — מקבל את הגליון במייל', type: 'checkbox' },
+{ name: 'weekly_reminder', label: '📧 תזכורת שבועית במייל — בקשת עדכון על המודעות של השבוע', type: 'checkbox' },
+{ name: 'weekly_reminder_slot', label: 'יום ושעה לתזכורת (ריק = ברירת המחדל, למשל "שלישי 20:00")' },
 { name: 'address', label: 'כתובת' },
 { name: 'city', label: 'יישוב' },
 { name: 'field', label: 'תחום' },
