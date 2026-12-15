@@ -17,9 +17,10 @@ const code = [
   pick(/const HE_DAYS = \{[\s\S]*?\};/),
   pick(/export function parseSlot[\s\S]*?\n\}/),
   pick(/export function render[\s\S]*?\n\}/),
+  pick(/export function reminderTo[\s\S]*?\n\}/),
 ].join('\n');
 const ctx = vm.createContext({});
-vm.runInContext(code + '\n;globalThis.__t = { DEFAULT_TIME, DEFAULT_SUBJECT, DEFAULT_BODY, DEFAULT_SIGN, parseSlot, render };', ctx);
+vm.runInContext(code + '\n;globalThis.__t = { DEFAULT_TIME, DEFAULT_SUBJECT, DEFAULT_BODY, DEFAULT_SIGN, parseSlot, render, reminderTo };', ctx);
 const T = ctx.__t;
 
 // parseSlot
@@ -53,3 +54,10 @@ assert.strictEqual(jsConst('WR_DEFAULT_BODY'), T.DEFAULT_BODY);
 assert.strictEqual(jsConst('WR_DEFAULT_SIGN'), T.DEFAULT_SIGN);
 
 console.log('✓ weekly-reminders: כל הבדיקות עברו');
+
+// reminderTo: כתובת תזכורת נפרדת גוברת, ריקה או שגויה נופלת לכתובת הרגילה
+assert.strictEqual(T.reminderTo({ email: 'a@x.co', weekly_reminder_email: 'b@y.co' }), 'b@y.co');
+assert.strictEqual(T.reminderTo({ email: 'a@x.co', weekly_reminder_email: '' }), 'a@x.co');
+assert.strictEqual(T.reminderTo({ email: 'a@x.co', weekly_reminder_email: ' not-an-email ' }), 'a@x.co');
+assert.strictEqual(T.reminderTo({ email: ' a@x.co ' }), 'a@x.co');
+assert.strictEqual(T.reminderTo({}), '');
