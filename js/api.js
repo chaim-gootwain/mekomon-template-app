@@ -74,7 +74,7 @@ return data || null;
 }
 
 /* כל עמודות הלקוח חוץ מ-portal_token (נשלף דרך custPortalToken בלבד) */
-const _custAllCols = 'id,name,agent_id,phone,email,whatsapp,business_id,invoice_name,order_doc_type,payment_terms,agency_id,regular_advertiser,status,status_reason,fixed_discount,became_customer_at,city,field,contact_person,contacts,credit_limit,crm_status,notes,tags,mailing_list,created_at,updated_at';
+const _custAllCols = 'id,name,agent_id,phone,email,whatsapp,business_id,invoice_name,order_doc_type,payment_terms,agency_id,regular_advertiser,status,status_reason,fixed_discount,became_customer_at,city,field,contact_person,contacts,credit_limit,crm_status,notes,tags,mailing_list,weekly_reminder,weekly_reminder_slot,created_at,updated_at';
 
 /* טעינת לקוח מלא. שאילתות שבוחרות עמודות ספציפיות (id,name,phone וכו') לא צריכות לעבור כאן.
    custLoad: בלי required מחזיר undefined כשאין לקוח כזה; עם required — שגיאה (toast) כמו .single() */
@@ -101,7 +101,16 @@ return _custColsReady;
    customers" (19.11.2026). לכן: RPC ‏customer_insert (security invoker — אותם כללי
    גישה ו-RLS של המשתמש) שמחזיר רק id, ואז טעינה בעמודות המותרות.
    מופע בלי המיגרציה — נפילה לדרך הישנה. מחזיר { data, error } כמו supabase. */
+/* רשומת לקוח לשמירה: מוריד שדות שהעמודה שלהם עוד לא קיימת במופע
+   (למשל weekly_reminder לפני שהורצה המיגרציה), כדי שעריכת לקוח לא תיפול. */
+async function custCleanRec(rec) {
+const have = (await _custCols()).split(','), known = _custAllCols.split(',');
+const out = {};
+for (const k in rec) if (have.includes(k) || !known.includes(k)) out[k] = rec[k];
+return out;
+}
 async function custInsert(rec) {
+rec = await custCleanRec(rec);
 const r = await db.rpc('customer_insert', { p: rec });
 if (r.error) {
   const m = String(r.error.message || '') + ' ' + String(r.error.code || '');

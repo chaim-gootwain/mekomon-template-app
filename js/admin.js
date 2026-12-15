@@ -258,6 +258,8 @@ ${typeof issueTypesCard === 'function' ? issueTypesCard() : ''}
 
 ${typeof issueRemindersCard === 'function' ? issueRemindersCard() : ''}
 
+${typeof weeklyReminderCard === 'function' ? weeklyReminderCard() : ''}
+
 ${typeof autoLayoutCard === 'function' ? autoLayoutCard() : ''}
 
 ${typeof printLayoutCard === 'function' ? printLayoutCard() : ''}

@@ -75,3 +75,7 @@ verify_jwt = false
 [functions.proof-image]
 # דף האישור הציבורי ללקוח — מאמת לפי טוקן הפרוף, לא לפי JWT
 verify_jwt = false
+
+[functions.weekly-reminders]
+# קריאת cron — מאמתת בעצמה דרך CRON_SECRET (או מנהל מחובר), לא דרך JWT
+verify_jwt = false
