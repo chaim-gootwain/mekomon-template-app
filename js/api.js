@@ -87,6 +87,16 @@ if (!_custColsReady) _custColsReady = (async () => {
 let cols = _custAllCols.split(',');
 for (let i = 0; i < cols.length; i++) {
 const { error } = await db.from('customers').select(cols.join(',')).limit(1);
+// עמודה שנוספה במיגרציה בלי grant select (טבלת customers מוגנת בהרשאות לפי עמודה,
+// בגלל portal_token) ⇒ "permission denied for table customers" על כל השאילתה, והדף לא נטען.
+// בודקים כל עמודה לבד ומשאירים רק את מה שמותר לקרוא.
+if (error && /permission denied/i.test(error.message || '')) {
+const ok = await Promise.all(cols.map(async c => !(await db.from('customers').select(c).limit(1)).error));
+const bad = cols.filter((c, j) => !ok[j]);
+if (bad.length) console.warn('custLoad: אין הרשאת קריאה לעמודות customers.' + bad.join(', ') + ' — נטען בלעדיהן (חסר grant select במיגרציה)');
+cols = cols.filter((c, j) => ok[j]);
+break;
+}
 const m = error && /column customers\.(\w+) does not exist/i.exec(error.message || '');
 if (!m || !cols.includes(m[1])) break;
 console.warn('custLoad: העמודה customers.' + m[1] + ' לא קיימת במופע — נטענת בלעדיה');

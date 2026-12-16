@@ -12,5 +12,9 @@
 alter table public.customers
   add column if not exists weekly_reminder_email text;
 
+-- טבלת customers מוגנת בהרשאות לפי עמודה — עמודה חדשה צריכה grant select,
+-- אחרת דף הלקוחות נופל ב-"permission denied for table customers".
+grant select (weekly_reminder_email) on public.customers to authenticated;
+
 comment on column public.customers.weekly_reminder_email
   is 'כתובת לתזכורת השבועית בלבד; ריק = האימייל הרגיל של הלקוח';
