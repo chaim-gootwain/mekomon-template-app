@@ -183,6 +183,8 @@ const MGR_TOOL_LABELS = {
   get_debtors: '💰 שולף רשימת חייבים...',
   get_customer_tasks: '✅ בודק משימות...',
   get_customer_documents: '📄 מחפש מסמכים...',
+  get_customer_payments: '💳 בודק תשלומים...',
+  propose_merge_customers: '🔗 מכין איחוד כרטיסים...',
 };
 /* פרטי החיבור — אותה רזולוציה של initSupabase (api.js) */
 function mgrConn() {
@@ -281,6 +283,9 @@ async function mgrCallAgent() {
     } else if (r.data.proposal.name === 'propose_cancel_ad') {
       _mgrState.pending = { tool_use_id: r.data.proposal.tool_use_id, kind: 'cancel_ad' };
       await mgrProposeCancelAd(r.data.proposal);
+    } else if (r.data.proposal.name === 'propose_merge_customers') {
+      _mgrState.pending = { tool_use_id: r.data.proposal.tool_use_id, kind: 'merge_customers' };
+      await mgrProposeMergeCustomers(r.data.proposal);
     } else if (r.data.proposal.name === 'propose_update_customer') {
       _mgrState.pending = { tool_use_id: r.data.proposal.tool_use_id, kind: 'update_customer' };
       await mgrProposeUpdateCustomer(r.data.proposal);
@@ -1436,6 +1441,82 @@ async function mgrCancelAdApprove() {
   const billed = ['invoiced', 'paid'].includes(s.ad.deal_stage || '');
   _mgrAdCancel = null;
   await mgrResolveProposal(id, 'אושר ובוטל בפועל (סיבה: ' + reason + ').' + (billed ? ' שים לב: המודעה הייתה מחויבת — החיוב/המסמך לא בוטלו.' : ''));
+}
+/* ---------- איחוד שני כרטיסי לקוח (merge_customers, מנהל בלבד) ---------- */
+let _mgrMerge = null;
+async function mgrProposeMergeCustomers(p) {
+  const inp = p.input || {};
+  const a = Number(inp.keep_id) || 0, b = Number(inp.dup_id) || 0;
+  const fail = async (why) => { icSayErr(esc(why)); await mgrResolveProposal(p.tool_use_id, 'הכרטיס לא נפתח: ' + why); };
+  if (profile.role !== 'admin') { await fail('רק מנהל יכול לאחד לקוחות.'); return; }
+  if (!a || !b || a === b) { await fail('צריך שני מזהי לקוח שונים (keep_id, dup_id).'); return; }
+  mgrSetBusy(true);
+  const info = async (id) => {
+    const [c, ads, chs, docs] = await Promise.all([
+      db.from('customers').select('id,name,phone,email,agent_id').eq('id', id).limit(1),
+      db.from('ads').select('id', { count: 'exact', head: true }).eq('customer_id', id),
+      db.from('charges').select('id', { count: 'exact', head: true }).eq('customer_id', id),
+      db.from('documents').select('id', { count: 'exact', head: true }).eq('customer_id', id),
+    ]);
+    const row = c.data && c.data[0];
+    return row ? { ...row, ads: ads.count || 0, charges: chs.count || 0, docs: docs.count || 0 } : null;
+  };
+  let A = null, B = null;
+  try { [A, B] = await Promise.all([info(a), info(b)]); } catch (e) { }
+  mgrSetBusy(false);
+  if (!A) { await fail('לקוח #' + a + ' לא נמצא.'); return; }
+  if (!B) { await fail('לקוח #' + b + ' לא נמצא.'); return; }
+  _mgrMerge = { toolUseId: p.tool_use_id, A, B };
+  const line = (c) => `${esc(c.name)} <span class="muted">#${c.id}${c.phone ? ' · ' + esc(c.phone) : ''}${c.agent_id ? ' · ' + esc(nameOf('agents', c.agent_id) || '') : ''}</span><br><span class="muted" style="font-size:.82rem">${c.ads} מודעות · ${c.charges} חיובים · ${c.docs} מסמכים</span>`;
+  const card = document.createElement('div');
+  card.className = 'ic-card';
+  card.id = 'mgrMergeCard';
+  card.innerHTML = `
+    <div class="hd">🔗 איחוד כרטיסי לקוח — לאישור</div>
+    <div class="ic-warn">כל המודעות, החיובים, התשלומים, החוזים, המסמכים וההיסטוריה של הכרטיס הכפול יעברו לכרטיס שנשאר, שדות ריקים יושלמו, והכפול יימחק. <b>פעולה בלתי-הפיכה.</b></div>
+    <div style="margin:8px 0 4px;font-weight:700">איזה כרטיס נשאר?</div>
+    <label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0"><input type="radio" name="mgrMergeKeep" value="${A.id}" checked><span>${line(A)}</span></label>
+    <label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0"><input type="radio" name="mgrMergeKeep" value="${B.id}"><span>${line(B)}</span></label>
+    <div class="m-actions" style="justify-content:flex-start;margin-top:12px">
+      <button class="btn" id="mgrMergeBtn" onclick="mgrMergeApprove()">🔗 אחד את הכרטיסים</button>
+      <button class="btn btn-ghost" onclick="mgrMergeCancel()">לא לאחד</button>
+    </div>`;
+  document.getElementById('icLog').appendChild(card);
+  card.scrollIntoView({ behavior: 'smooth', block: 'end' });
+}
+async function mgrMergeApprove() {
+  const s = _mgrMerge;
+  if (!s) return;
+  const keepId = Number(document.querySelector('input[name="mgrMergeKeep"]:checked')?.value) || s.A.id;
+  const keep = keepId === s.A.id ? s.A : s.B, dup = keepId === s.A.id ? s.B : s.A;
+  if (!confirm(`לאחד את "${dup.name}" לתוך "${keep.name}"?\n\n"${dup.name}" יימחק, וכל מה שהיה שלו יעבור אל "${keep.name}".\nפעולה בלתי-הפיכה.`)) return;
+  const btn = document.getElementById('mgrMergeBtn');
+  if (btn) { btn.disabled = true; btn.textContent = 'מאחד...'; }
+  mgrSetBusy(true);
+  let err = null;
+  try { const { error } = await db.rpc('merge_customers', { p_keep: keep.id, p_dup: dup.id }); if (error) err = error; } catch (e) { err = e; }
+  mgrSetBusy(false);
+  document.getElementById('mgrMergeCard')?.remove();
+  const id = s.toolUseId;
+  _mgrMerge = null;
+  if (err) {
+    icSayErr('האיחוד נכשל: ' + esc(err.message || String(err)));
+    await mgrResolveProposal(id, 'האיחוד נכשל: ' + String(err.message || err).slice(0, 150));
+    return;
+  }
+  try { if (typeof _customers !== 'undefined') _customers = await custLoadAll(); } catch (e) { }
+  try { await refreshCache(); } catch (e) { }
+  icSayOk('✅ <b>' + esc(dup.name) + '</b> אוחד לתוך <b>' + esc(keep.name) + '</b>.');
+  await mgrResolveProposal(id, 'אושר ובוצע: "' + dup.name + '" (#' + dup.id + ') אוחד לתוך "' + keep.name + '" (#' + keep.id + ') ונמחק.');
+}
+async function mgrMergeCancel() {
+  const s = _mgrMerge;
+  if (!s) return;
+  document.getElementById('mgrMergeCard')?.remove();
+  icSay('בוטל — הכרטיסים לא אוחדו.');
+  const id = s.toolUseId;
+  _mgrMerge = null;
+  await mgrResolveProposal(id, 'המשתמש ביטל — הכרטיסים לא אוחדו.');
 }
 async function mgrCancelAdCancel() {
   const s = _mgrAdCancel;
