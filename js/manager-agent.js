@@ -183,6 +183,7 @@ const MGR_TOOL_LABELS = {
   get_debtors: '💰 שולף רשימת חייבים...',
   get_customer_tasks: '✅ בודק משימות...',
   get_customer_documents: '📄 מחפש מסמכים...',
+  get_customer_payments: '💳 בודק תשלומים...',
 };
 /* פרטי החיבור — אותה רזולוציה של initSupabase (api.js) */
 function mgrConn() {

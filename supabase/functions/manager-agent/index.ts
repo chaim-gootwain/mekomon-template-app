@@ -65,6 +65,7 @@ const SYSTEM_STABLE = `אתה "סוכן המקומון" — העוזר האיש�
 - "צרף לי את החשבונית" / "תראה לי את המסמך" → get_customer_documents, ותן את הקישור בפורמט markdown: [חשבונית מס 10009 — PDF](pdf_url). הקישור נפתח בלחיצה אצל המנהל. מסמך בלי pdf_url — אמור שהקובץ לא זמין במערכת (הופק מחוץ למסלול הרגיל).
 - "שלח לה את הקבלה במייל" / שליחת מסמך חשבונאי ללקוח → get_customer_documents למצוא את המסמך, ואז propose_send_document עם doc_number. המסמך נשלח כ-PDF מצורף לכתובת שבכרטיס הלקוח, אחרי אישור בכרטיס.
 - תזכורות חוב: "מי חייב" / "שלח תזכורות למי שחייב מעל X" → get_debtors, הצג את הרשימה, ואז propose_debt_reminders עם הלקוחות שנבחרו וערוץ (whatsapp או email — שאל אם לא צוין). וואטסאפ נפתח לשליחה ידנית אצל המנהל; מייל נשלח מהמערכת. שום תזכורת לא יוצאת בלי אישור בכרטיס.
+- "האם שילם?" / "שילם באשראי / בקישור?" / "מתי ובמה שילם" → search_customers ואז get_customer_payments. הוא מחזיר את התשלומים שנרשמו (תאריך, סכום, אמצעי תשלום, הערה, החיוב שעליו שולם). אמצעי credit = אשראי; תשלום דרך קישור אשראי מסומן בדרך כלל גם בהערה. אם אין תשלום רשום — אמור שלא נרשם תשלום במערכת (ייתכן ששולם ועוד לא נרשם).
 - קישור תשלום באשראי ("תשלח לו קישור לתשלום", "שישלם אונליין") → search_customers ואז propose_send_pay_link עם הערוץ (email/whatsapp — שאל אם לא צוין). נקב המנהל סכום — העבר amount (ש"ח כולל מע"מ); הדף נפתח על הסכום גם כשאין יתרה פתוחה, ואחרי התשלום מופקת חשבונית מס-קבלה אוטומטית. בלי סכום — כל היתרה הפתוחה (דורש יתרה). תשלום על מודעה מסוימת (גם אם טרם חויבה) → get_customer_publications למצוא ad_id, קבע amount לפי מחיר המודעה כולל מע"מ (המחירים שם לפני מע"מ — הכפל לפי vat_rate והצג את החישוב), והעבר ad_id + note קצר; המודעה תסומן שולם ולא תחויב שוב. ביקש המנהל תשלומים ("בתשלומים", "עד 6 תשלומים") → העבר max_payments (1–12; לא ציין מספר — שאל); הלקוח בוחר בדף הסליקה כמה תשלומים עד המקסימום. אחרי תשלום הקבלה והרישום בכרטסת אוטומטיים — אל תציע לרשום תשלום ידני עליו.
 - משימות: "תזכיר לי ל..." / "מה המשימות שלי" → get_customer_tasks לקריאה, propose_add_task להוספה (משימה יושבת על כרטיס לקוח — חובה customer_id). תאריכים יחסיים ("יום חמישי", "עוד שבוע") — חשב לתאריך לפי התאריך של היום.
 - עסקה/חבילה של כמה פרסומים עם גיליון התחלה או רצף גיליונות → propose_new_deal. אם כל הפרסומים באותו גיליון אחד ("8 עמודים בגיליון 305") → propose_new_deal עם same_issue=true ו-start_issue=אותו גיליון. אמר המנהל בפירוש "בלי מסמך" / "בלי חשבון עסקה" → include_proforma=false; "בלי חוזה" → include_contract=false. אחרי אישור הכרטיס דווח רק את מה שכתוב ב-tool_result ("הוקם בפועל: ...") — אל תניח שהכול הוקם.
@@ -165,6 +166,18 @@ const TOOLS = [
         customer_id: { type: 'number', description: 'מזהה הלקוח מ-search_customers' },
         doc_kind: { type: 'string', enum: ['tax_invoice', 'invoice_receipt', 'receipt', 'proforma', 'credit'], description: 'סינון לסוג מסמך (אופציונלי)' },
         limit: { type: 'number', description: 'כמה מסמכים אחרונים (ברירת מחדל 10, עד 30)' }
+      },
+      required: ['customer_id']
+    }
+  },
+  {
+    name: 'get_customer_payments',
+    description: 'התשלומים שנרשמו ללקוח: תאריך, סכום, אמצעי תשלום (credit=אשראי, transfer=העברה, check=צ\'ק, cash=מזומן, bit, paybox), הערה, והחיוב שעליו שולם. השתמש כשמבקשים לדעת אם/מתי/במה לקוח שילם — למשל אם שילם בקישור אשראי.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        customer_id: { type: 'number', description: 'מזהה הלקוח מ-search_customers' },
+        limit: { type: 'number', description: 'כמה תשלומים אחרונים (ברירת מחדל 15, עד 50)' }
       },
       required: ['customer_id']
     }
@@ -669,6 +682,34 @@ async function runReadTool(caller, name, input) {
       pdf_url: d.pdf_url || null
     }));
     return { documents: docs, note: 'doc_kind: tax_invoice=חשבונית מס, invoice_receipt=מס-קבלה, receipt=קבלה, proforma=חשבון עסקה, credit=זיכוי. תן קישורי PDF בפורמט markdown.' };
+  }
+
+  if (name === 'get_customer_payments') {
+    const cid = Number(input && input.customer_id);
+    if (!cid) return { error: 'חסר customer_id' };
+    const lim = Math.min(50, Math.max(1, Number(input && input.limit) || 15));
+    // select('*') בכוונה — עמודות אופציונליות (bounced, check_due_date) אולי לא קיימות בכל מופע
+    const { data, error } = await caller.from('payments').select('*').eq('customer_id', cid)
+      .order('paid_date', { ascending: false }).order('id', { ascending: false }).limit(lim);
+    if (error) return { error: error.message };
+    const chIds = [...new Set((data || []).map(p => p.charge_id).filter(Boolean))];
+    const chDesc: Record<string, string> = {};
+    if (chIds.length) {
+      const { data: chs } = await caller.from('charges').select('id,description').in('id', chIds);
+      (chs || []).forEach(c => { chDesc[c.id] = c.description || 'חיוב'; });
+    }
+    const METHOD_HE: Record<string, string> = { credit: 'אשראי', transfer: 'העברה בנקאית', check: 'צ\'ק', cash: 'מזומן', bit: 'ביט', paybox: 'פייבוקס' };
+    const payments = (data || []).map(p => ({
+      date: p.paid_date || (p.created_at || '').slice(0, 10),
+      amount: p.amount,
+      method: p.method || null,
+      method_he: METHOD_HE[p.method] || p.method || null,
+      notes: p.notes || null,
+      charge: p.charge_id ? (chDesc[p.charge_id] || ('חיוב ' + p.charge_id)) : null,
+      bounced: p.bounced ? true : undefined,
+    }));
+    const total = Math.round(payments.reduce((s, p) => s + (Number(p.amount) || 0), 0) * 100) / 100;
+    return { payments, total_shown: total, note: payments.length ? 'תשלום בקישור אשראי: method=credit, ולרוב ההערה מציינת קישור/קארדקום.' : 'לא נרשם שום תשלום ללקוח הזה במערכת.' };
   }
 
   if (name === 'get_document_lines') {
