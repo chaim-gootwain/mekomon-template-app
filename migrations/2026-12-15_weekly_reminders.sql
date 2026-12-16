@@ -30,6 +30,11 @@ comment on column public.customers.weekly_reminder_slot
 comment on column public.customers.weekly_reminder_last_at
   is 'מתי נשלחה התזכורת השבועית האחרונה (מנוהל אוטומטית)';
 
+-- טבלת customers מוגנת בהרשאות לפי עמודה (2026-11-05_portal_token_column_security):
+-- עמודה חדשה לא קריאה עד שמעניקים עליה select. בלי זה דף הלקוחות נופל
+-- ב-"permission denied for table customers".
+grant select (weekly_reminder, weekly_reminder_slot, weekly_reminder_last_at) on public.customers to authenticated;
+
 create index if not exists customers_weekly_reminder_idx
   on public.customers (weekly_reminder) where weekly_reminder;
 
