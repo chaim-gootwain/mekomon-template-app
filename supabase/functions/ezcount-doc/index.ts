@@ -151,7 +151,10 @@ Deno.serve(async (req)=>{
     if (cust.email) payload.customer_email = cust.email;
     if (cust.phone) payload.customer_phone = cust.phone;
     if (cust.address) payload.customer_address = cust.address;
-    if (comment) payload.comment = String(comment);
+    // הערה קבועה מכרטיס הלקוח (customers.invoice_comment) — מודפסת בתחתית כל מסמך,
+    // אחרי ההערה של המסמך עצמו (אם יש). למשל "עבור כיוון אלעד".
+    const fullComment = [comment ? String(comment).trim() : "", cust.invoice_comment ? String(cust.invoice_comment).trim() : ""].filter(Boolean).join("\n");
+    if (fullComment) payload.comment = fullComment;
     if (itemArr.length) {
       payload.item = itemArr;
       if (vat_included) payload.show_items_including_vat = 1;
@@ -209,7 +212,7 @@ Deno.serve(async (req)=>{
       // _sent: השורות וההערה כפי שנשלחו — כדי שאפשר יהיה לקרוא את פירוט המסמך
       // אחר כך (למשל "חשבונית מס לפי חשבון עסקה X" בסוכן). בלי מיגרציה: raw
       // היא עמודת jsonb קיימת, התגובה של EZcount נשמרת לצדה כמו קודם.
-      raw: { ...(raw || {}), _sent: { items: itemArr, comment: comment ? String(comment) : null, vat_included: !!vat_included } }
+      raw: { ...(raw || {}), _sent: { items: itemArr, comment: fullComment || null, vat_included: !!vat_included } }
     };
     if (success) {
       docRow.status = "issued";

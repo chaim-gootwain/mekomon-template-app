@@ -136,7 +136,9 @@ async function issueInvoiceReceipt(svc: any, p: { customer_id: number; amountPre
     item: [{ details: p.details, amount: 1, price: p.amountPre, vat_type: "PRE" }],
     payment: [{ payment_type: 3, payment_sum: p.vatTotal, date: now.date.split("-").reverse().join("/"),
       cc_type: 0, cc_type_name: "אשראי", cc_number: p.last4 || "", cc_deal_type: 1, cc_num_of_payments: 1 }],
-    price_total: p.vatTotal, comment: p.comment,
+    price_total: p.vatTotal,
+    // הערת החיוב + הערה קבועה מכרטיס הלקוח (customers.invoice_comment), בתחתית המסמך
+    comment: [p.comment, cust?.invoice_comment ? String(cust.invoice_comment).trim() : ""].filter(Boolean).join("\n"),
   };
   if (cust?.email) payload.customer_email = cust.email;
   if (cust?.phone) payload.customer_phone = cust.phone;
@@ -151,7 +153,7 @@ async function issueInvoiceReceipt(svc: any, p: { customer_id: number; amountPre
     created_by: p.createdBy, customer_id: p.customer_id, doc_kind: "invoice_receipt", ezcount_type: 320,
     transaction_id: p.txn, mode, payment_method: "credit", vat_included: false, total: p.vatTotal,
     status: success ? "issued" : "failed",
-    raw: { ...(raw || {}), _sent: { items: payload.item, comment: p.comment, vat_included: false } },
+    raw: { ...(raw || {}), _sent: { items: payload.item, comment: payload.comment, vat_included: false } },
   };
   if (success) {
     row.doc_number = raw.doc_number ? String(raw.doc_number) : null;

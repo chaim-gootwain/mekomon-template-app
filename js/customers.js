@@ -166,6 +166,7 @@ const CUSTOMER_FIELDS = [
 { name: 'invoice_name', label: 'שם לחשבונית' },
 { type: 'html', html: '<button type="button" class="btn btn-sm btn-ghost" onclick="custInvoiceCopy()">⬅ זהה לשם הלקוח</button>' },
 { name: 'business_id', label: 'ח.פ / עוסק', dir: 'ltr' },
+{ name: 'invoice_comment', label: 'הערה קבועה בחשבונית (מודפסת בתחתית כל מסמך, למשל "עבור ...")' },
 { name: 'order_doc_type', label: 'מסמך בהזמנה (EZcount)', type: 'select', options: [{ v: 'proforma', t: 'חשבון עסקה (ברירת מחדל)' }, { v: 'tax_invoice', t: 'חשבונית מס' }] },
 { name: 'contact_person', label: 'איש קשר' },
 { name: 'contact_role', label: 'תפקיד איש הקשר' },
@@ -337,6 +338,7 @@ ${PAY_TERMS[c.payment_terms] ? `<span>תנאי תשלום: <b>${PAY_TERMS[c.paym
 <div><label>איש קשר</label><b>${esc(c.contact_person) || '—'}</b></div>
 <div><label>שם לחשבונית</label><b>${esc(c.invoice_name) || esc(c.name)}</b></div>
 <div><label>ח.פ / עוסק</label><b dir="ltr">${esc(c.business_id) || '—'}</b></div>
+${c.invoice_comment ? `<div><label>הערה קבועה בחשבונית</label><b>${esc(c.invoice_comment)}</b></div>` : ''}
 <div><label>טלפון</label><b dir="ltr">${esc(c.phone) || '—'}</b></div>
 <div><label>אימייל</label><b dir="ltr">${esc(c.email) || '—'}</b></div>
 <div><label>וואטסאפ</label><b dir="ltr">${esc(c.whatsapp) || '—'}</b></div>
