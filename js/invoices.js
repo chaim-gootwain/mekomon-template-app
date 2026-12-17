@@ -151,6 +151,8 @@ function invPanelHtml(cust, docs, issMap) {
           ${d._noLedger ? `<button class="btn btn-sm" style="background:#d35400;color:#fff" onclick="invDocToLedger(${d.id})" title="המסמך הופק אבל החוב לא נרשם — יוצר חוב פתוח בכרטסת">📌 רשום בחוב</button>` : ''}
           ${d.status === 'issued' && ['proforma', 'tax_invoice'].includes(d.doc_kind) && ((d.raw && d.raw.doc_uuid) || d.doc_uuid)
       ? `<button class="btn btn-sm" onclick="invIssueReceiptFor(${d.id})">🧾 ${d.doc_kind === 'tax_invoice' ? 'קבלה' : 'מס-קבלה'}</button>` : ''}
+          ${d.status === 'issued' && d.doc_kind === 'proforma' && !d.settled_at && typeof profile !== 'undefined' && profile.role === 'admin'
+      ? `<button class="btn btn-sm btn-ghost" onclick="invReissue(${d.id})" title="מפיק חשבון עסקה חדש עם אותן שורות (כולל המשפט הקבוע של הלקוח), ומבטל את הישן ביטול פנימי">🔁 הפק מחדש</button>` : ''}
           ${d.status === 'issued' && d.doc_kind !== 'credit'
       ? `<button class="btn btn-sm btn-danger-ghost" onclick="invCredit(${d.id})">🚫 ביטול</button>` : ''}</td>
     </tr>`).join('');
@@ -269,6 +271,7 @@ async function invOpenModal(c, kind, isPayment, opts = {}) {
     onDone: typeof opts.onDone === 'function' ? opts.onDone : null, // הפקה רצופה — חזרה לקורא במקום לכרטיס
     contractId: opts.contractId || null, // חשבונית על חוזה שלם → סימון "חויב מראש"
     srcLabel2: opts.label || null,
+    baseComment: opts.comment || '', // הערת המסמך המקורי (הפקה מחדש) — אם לא נקבעה הערה אחרת
     vatInc: (opts.vatInc != null ? opts.vatInc : (isPayment ? true : false)), method: 'cash', date: '',
     docDate: today(),
     openCharges: [],
@@ -535,6 +538,7 @@ async function invSubmit() {
     const _nums = [..._issueIds].map(iid => { const _i = (_invIssues || []).find(x => x.id === iid); return _i ? _i.issue_number : null; }).filter(Boolean).sort((a, b) => a - b);
     if (_nums.length) body.comment = 'גיליון ' + _nums.join(', ');
   }
+  if (!body.comment && (s.baseComment || '').trim()) body.comment = s.baseComment.trim();
   const _tb = _invTotals();
   if (!confirm('תצוגה מקדימה — לפני הפקה:\n\n' + (DOC_KIND_HE[s.kind] || s.kind) + ' ל' + s.name +
     '\nבסיס: ' + money(_tb.base) + '  ·  מע"מ ' + Math.round(_invVatRate() * 100) + '%: ' + money(_tb.vat) +
@@ -546,6 +550,76 @@ async function invSubmit() {
   invCloseModal();
   await invCall(body, { stay: !!_onDone });
   if (_onDone) { try { await _onDone(); } catch (e) { console.error('invoice onDone', e); } }
+}
+
+/* ── הפקה מחדש של חשבון עסקה ─────────────────────────────────────
+   חשבון עסקה אינו מסמך מס, ולכן אפשר להחליף אותו: נפתח חלון הפקה עם אותן
+   שורות, אותו מע"מ ואותה הערה. ההערה הקבועה של הלקוח (invoice_fixed_notes) והקישור
+   לתשלום מתווספים כרגיל ב-invCall. רק אחרי שהחדש הופק בהצלחה — הישן מבוטל ביטול
+   פנימי (החוב שלו נסגר), והמודעות עוברות לחדש בלי לחזור אחורה בשלב.
+   חסום אם הישן כבר נסגר במס-קבלה או שנרשם עליו תשלום. */
+function _invCleanComment(c) {
+  return String(c || '')
+    .replace(/★★[^★]*★★\s*/g, '')                    // המשפט הקבוע — יתווסף מחדש בעדכני
+    .replace(/\s*·?\s*לתשלום מאובטח באשראי:\s*\S+/g, '') // קישור התשלום הישן — נוצר חדש
+    .trim();
+}
+async function invReissue(docId) {
+  if (typeof profile === 'undefined' || profile.role !== 'admin') { toast('הפקה מחדש — למנהל בלבד', true); return; }
+  const d = await run(db.from('documents').select('*').eq('id', docId).single());
+  if (!d || d.doc_kind !== 'proforma' || d.status !== 'issued') { toast('אפשר להפיק מחדש רק חשבון עסקה פעיל', true); return; }
+  if (d.settled_at) { toast('חשבון העסקה כבר נסגר במסמך תשלום — אי אפשר להחליף אותו', true); return; }
+  const num = String(d.doc_number || '').trim();
+  // החוב של המסמך הישן — אם כבר נרשם עליו תשלום, לא מחליפים (התשלום היה מתנתק)
+  let oldCharges = [];
+  if (num) {
+    const { data: chs } = await db.from('charges').select('id,notes,description,status').eq('customer_id', d.customer_id)
+      .ilike('notes', '%#doc:' + num + '%').in('status', ['pending', 'invoiced', 'partial', 'overdue']);
+    oldCharges = (chs || []).filter(c => _icHasDocTag(c.notes, num));
+    if (oldCharges.length) {
+      const { data: pays } = await db.from('payments').select('id').in('charge_id', oldCharges.map(c => c.id)).limit(1);
+      if ((pays && pays.length) || oldCharges.some(c => c.status === 'partial')) { toast('נרשם תשלום על חשבון עסקה ' + num + ' — אי אפשר להחליף אותו. הפק מס-קבלה כרגיל', true); return; }
+    }
+  }
+  const sent = (d.raw && d.raw._sent) || null;
+  let lines, vatInc, comment;
+  if (sent && Array.isArray(sent.items) && sent.items.length) {
+    lines = sent.items.map(it => ({ details: it.details, amount: Number(it.amount) || 1, price: Number(it.price) || 0 }));
+    vatInc = !!sent.vat_included;
+    comment = _invCleanComment(sent.comment);
+  } else {
+    // מסמך ישן שלא נשמר בו פירוט השורות — שורה אחת בסכום הכולל (כולל מע"מ), לעריכה בחלון
+    const gross = _invDocGross(d) || Number(d.total) || 0;
+    const desc = oldCharges.length ? String(oldCharges[0].description || '').split(' — ').slice(1).join(' — ') : '';
+    comment = _invCleanComment(desc);
+    lines = [{ details: comment || 'פרסום', amount: 1, price: gross || '' }];
+    vatInc = true;
+  }
+  if (!confirm('הפקה מחדש של חשבון עסקה ' + num + '\n\nייפתח חלון הפקה עם אותן שורות — אפשר לבדוק ולתקן לפני ההפקה.' +
+    (sent ? '' : '\n⚠ במסמך הזה לא נשמר פירוט השורות — תופיע שורה אחת בסכום הכולל.') +
+    '\nרק אחרי שהחדש יופק, הישן יבוטל ביטול פנימי (חשבון עסקה אינו מסמך מס — אין זיכוי).')) return;
+  const c = _customers.find(x => x.id === d.customer_id) || await custLoad(d.customer_id, { required: true });
+  let txn = null;
+  await invOpenModal(c, 'proforma', false, {
+    lines, vatInc, comment, issueId: 0, label: 'הפקה מחדש של חשבון עסקה ' + num,
+    onDone: async () => {
+      // ההפקה הצליחה? (onDone נקרא גם אחרי כישלון)
+      const { data: nd } = await db.from('documents').select('*').eq('transaction_id', txn).eq('status', 'issued').limit(1);
+      const nw = nd && nd[0];
+      if (!nw) { toast('המסמך החדש לא הופק — חשבון העסקה ' + num + ' נשאר בתוקף', true); openCustomerCard(d.customer_id); return; }
+      const nnum = String(nw.doc_number || '');
+      try {
+        if (oldCharges.length) await db.from('charges').update({ status: 'cancelled', notes: 'בוטל — הוחלף בחשבון עסקה ' + nnum + ' #doc:' + num }).in('id', oldCharges.map(x => x.id));
+        await db.from('documents').update({ status: 'cancelled' }).eq('id', d.id);
+        // המודעות נשארות "חשבונית הופקה" — הקישור שלהן עובר למסמך החדש, כדי שביטול עתידי שלו יחזיר אותן נכון
+        if (d.ad_links && !nw.ad_links) { try { await db.from('documents').update({ ad_links: d.ad_links }).eq('id', nw.id); } catch (e) { } }
+        try { await addInteraction('customer', d.customer_id, '🔁 חשבון עסקה ' + num + ' הוחלף בחשבון עסקה ' + nnum + ' (הישן בוטל ביטול פנימי)'); } catch (e) { }
+        toast('✓ הופק חשבון עסקה ' + nnum + ' · הישן (' + num + ') בוטל');
+      } catch (e) { toast('החדש הופק, אבל ביטול הישן נכשל — בטל את ' + num + ' ידנית: ' + (e.message || e), true); }
+      openCustomerCard(d.customer_id);
+    },
+  });
+  txn = _invState && _invState.txn ? _invState.txn + '-proforma' : null;
 }
 
 async function invCredit(docId, opts = {}) {
