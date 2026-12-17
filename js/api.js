@@ -74,7 +74,7 @@ return data || null;
 }
 
 /* כל עמודות הלקוח חוץ מ-portal_token (נשלף דרך custPortalToken בלבד) */
-const _custAllCols = 'id,name,agent_id,phone,email,whatsapp,business_id,invoice_name,order_doc_type,payment_terms,agency_id,regular_advertiser,status,status_reason,fixed_discount,became_customer_at,city,field,contact_person,contacts,credit_limit,crm_status,notes,tags,mailing_list,weekly_reminder,weekly_reminder_email,weekly_reminder_slot,invoice_comment,created_at,updated_at';
+const _custAllCols = 'id,name,agent_id,phone,email,whatsapp,business_id,invoice_name,order_doc_type,payment_terms,agency_id,regular_advertiser,status,status_reason,fixed_discount,became_customer_at,city,field,contact_person,contacts,credit_limit,crm_status,notes,tags,mailing_list,weekly_reminder,weekly_reminder_email,weekly_reminder_slot,created_at,updated_at';
 
 /* טעינת לקוח מלא. שאילתות שבוחרות עמודות ספציפיות (id,name,phone וכו') לא צריכות לעבור כאן.
    custLoad: בלי required מחזיר undefined כשאין לקוח כזה; עם required — שגיאה (toast) כמו .single() */
@@ -595,7 +595,7 @@ const AUDIT_FIELD_HE = {
   title: 'כותרת', page_number: 'עמוד', issue_id: 'גיליון', deal_stage: 'שלב עסקה', source: 'מקור',
   follow_up: 'תאריך מעקב', follow_up_time: 'שעת מעקב', total_price: 'מחיר כולל', total_inserts: 'כמות פרסומים',
   is_standing_order: 'הוראת קבע', standing_order_amount: 'סכום הו"ק', active: 'פעיל',
-  fixed_discount: 'הנחה קבועה', order_doc_type: 'סוג מסמך', invoice_comment: 'הערה קבועה בחשבונית'
+  fixed_discount: 'הנחה קבועה', order_doc_type: 'סוג מסמך'
 };
 const AUDIT_ACTION_HE = { insert: '➕ נוצר', update: '✏️ עודכן', delete: '🗑 נמחק' };
 
