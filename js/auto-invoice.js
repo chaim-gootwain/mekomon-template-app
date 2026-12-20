@@ -6,7 +6,10 @@ auto-invoice.js — הפקת חשבוניות אוטומטית ללקוח
   settings.auto_invoice_off_customers. כשברירת המחדל כבויה ('0') — חוזרים
   למצב הישן: רק לקוחות שהודלקו ידנית (settings.auto_invoice_customers).
 - לקוח בלי מייל: המסמך מופק בכל זאת, ונשאר פריט פתוח "המייל לא יצא".
-- הטריגר: "סיום ושמירה" באשף "אמת מול מודפס" של גיליון.
+- הטריגר: "סיום ושמירה" באשף "אמת מול מודפס" של גיליון. לפני שמופק משהו
+  נפתח חלון בחירה: כל לקוח שיש לו מה לחייב, מסומן מראש לפי ההגדרה שלו
+  (ברירת מחדל / כיבוי ללקוח). המנהל מסמן מי יקבל חשבונית ולוחץ "הפק".
+  "לא להפיק עכשיו" או סגירת החלון — לא מופק כלום.
   · לקוח רגיל — חשבונית על המודעות של הגיליון שעוד לא חויבו, מיד.
   · לקוח בחיוב חודשי — חשבונית חודשית אחת, רק כשהגיליון שאומת הוא
     האחרון של החודש (לפי תאריך ההורדה לדפוס).
@@ -137,7 +140,8 @@ function _aiHoldRow(cid, name, why, what) {
 }
 
 /* ---------- לקוחות לפי גיליון ---------- */
-async function _aiRunIssue(issue, custs, res) {
+async function _aiRunIssue(issue, custs, res, opt) {
+  opt = opt || {};
   const ids = Object.keys(custs).map(Number).filter(cid => !(typeof isMonthlyCustomer === 'function' && isMonthlyCustomer(cid)));
   if (!ids.length) return;
   const ads = await run(db.from('ads').select('*').eq('issue_id', issue.id).in('customer_id', ids).not('status', 'in', '("cancelled","rejected")'));
@@ -163,10 +167,12 @@ async function _aiRunIssue(issue, custs, res) {
       continue; // אין מה לחייב (חינם / כבר חויב / חוזה ששולם מראש)
     }
     if (done.has(cid)) { res.push({ ...meta, cid, name, st: 'skip', why: 'כבר הופקה חשבונית לגיליון — מודעות פתוחות נשארו לטיפול ידני' }); continue; }
+    if (opt.pick && !opt.pick.has(meta.k)) continue;
     const items = _ibItems(open, issue);
     if (!items.length) continue;
     const docKind = _ibDocKind(cid);
     const total = items.reduce((s, it) => s + it.amount * it.price, 0);
+    if (opt.dry) { res.push({ ...meta, cid, name, total, docKind, email: cust.email || '', st: 'plan' }); continue; }
     const data = await invCall({
       customer_id: cid, doc_kind: docKind, items, vat_included: false, doc_date: docDate,
       transaction_id: 'emu-iss' + issue.id + '-cust' + cid + '-' + docKind,
@@ -204,7 +210,8 @@ async function _aiMonthEnd(issue) {
   return { ym, issMap };
 }
 
-async function _aiRunMonthly(issue, custs, res) {
+async function _aiRunMonthly(issue, custs, res, opt) {
+  opt = opt || {};
   if (typeof mbList !== 'function') return null;
   const ids = Object.keys(custs).map(Number).filter(cid => isMonthlyCustomer(cid));
   if (!ids.length) return null;
@@ -232,6 +239,7 @@ async function _aiRunMonthly(issue, custs, res) {
       if (!open.length) continue;
       const meta = { k: 'm' + ym + '-c' + cid + (isCenter ? '-' + gk : ''), what: 'חודשי ' + ym, ad_ids: open.map(a => a.id) };
       if (_mbIsDone(doneSet, ym, cid, isCenter ? gk : '')) { res.push({ ...meta, cid, name: gName, st: 'skip', why: 'כבר הופקה חשבונית חודשית — מודעות שנוספו אחריה לטיפול ידני (השלמה)' }); continue; }
+      if (opt.pick && !opt.pick.has(meta.k)) continue;
       const toEmail = isCenter ? ecEmailOf(cid, gk) : '';
       const hasMail = _aiEmailOk(toEmail || cust.email);
       const lines = isPagesOnlyCustomer(cid) ? ipoMonthlyLines(open, issMap) : open.map(a => _mbLine(a, issMap)).filter(it => it.price > 0);
@@ -239,6 +247,7 @@ async function _aiRunMonthly(issue, custs, res) {
       const items = isPagesOnlyCustomer(cid) ? lines : [{ details: 'חיוב חודשי — ' + ym + (sfx ? ' — ' + sfx : ''), amount: 1, price: 0 }, ...lines];
       const docKind = _ibDocKind(cid);
       const total = lines.reduce((s, it) => s + it.amount * it.price, 0);
+      if (opt.dry) { res.push({ ...meta, cid, name: gName, total, docKind, email: toEmail || cust.email || '', st: 'plan' }); continue; }
       const data = await invCall({
         customer_id: cid, doc_kind: docKind, items, vat_included: false, doc_date: docDate,
         transaction_id: _mbTxn(ym, cid, docKind, isCenter ? gk : ''),
@@ -392,29 +401,52 @@ async function autoInvoiceDefaultSave(on) {
 /* הלקוחות שבודקים לגיליון שאומת: במצב ברירת מחדל — כל מי שיש לו מודעות
    בגיליון (ובסוף חודש גם בגיליונות החודש, לחיוב החודשי), חוץ ממי שכובה;
    במצב הישן — רשימת ההדלקות */
-async function _aiCandidateIds(issue) {
-  if (!aiDefaultOn()) return aiAutoList();
+/* all=true — כל לקוח עם מודעות בגיליון (לחלון הבחירה), גם מי שלא מוגדר אוטומטי */
+async function _aiCandidateIds(issue, all) {
+  if (!all && !aiDefaultOn()) return aiAutoList();
   const issIds = [issue.id];
   try { const me = await _aiMonthEnd(issue); if (me) Object.keys(me.issMap).forEach(k => issIds.push(Number(k))); } catch (e) { }
   const rows = await run(db.from('ads').select('customer_id').in('issue_id', [...new Set(issIds)]).not('status', 'in', '("cancelled","rejected")'));
-  return [...new Set((rows || []).map(r => Number(r.customer_id)).filter(Boolean))].filter(isAutoInvoiceCustomer);
+  return [...new Set((rows || []).map(r => Number(r.customer_id)).filter(Boolean))].filter(all ? () => true : isAutoInvoiceCustomer);
 }
 
-/* הרצה מלאה לגיליון שאומת — מחזיר HTML של סיכום (או '' אם אין לקוחות אוטומטיים) */
-async function autoInvoiceAfterVerify(issue) {
-  if (typeof profile === 'undefined' || profile.role !== 'admin') return '';
-  if (typeof invoicesOn === 'function' && !invoicesOn()) return '';
-  if (!issue || !aiAnyAuto()) return '';
+async function _aiGate(issue) {
+  if (typeof profile === 'undefined' || profile.role !== 'admin') return false;
+  if (typeof invoicesOn === 'function' && !invoicesOn()) return false;
+  return !!(issue && aiAnyAuto());
+}
+
+/* איסוף/הרצה. opt.dry — רק תוכנית (st:'plan'), בלי הפקה. opt.pick — Set של מפתחות
+   (meta.k) שנבחרו בחלון: מופקים רק הם, מכל לקוח עם מודעות (גם מי שלא אוטומטי). */
+async function _aiCollect(issue, opt) {
   const res = [];
   let ym = null;
   try {
-    const ids = await _aiCandidateIds(issue);
-    if (!ids.length) return '';
-    toast('⚡ מפיק חשבוניות אוטומטיות...');
+    const ids = await _aiCandidateIds(issue, !!(opt.dry || opt.pick));
+    if (!ids.length) return { res, ym, none: true };
+    if (!opt.dry) toast('⚡ מפיק חשבוניות אוטומטיות...');
     const custs = await _aiCustomers(ids);
-    await _aiRunIssue(issue, custs, res);
-    ym = await _aiRunMonthly(issue, custs, res);
+    await _aiRunIssue(issue, custs, res, opt);
+    ym = await _aiRunMonthly(issue, custs, res, opt);
   } catch (e) { res.push({ cid: 0, name: '—', st: 'fail', why: String(e && e.message || e) }); }
+  return { res, ym };
+}
+
+/* תוכנית לחלון הבחירה — מה היה מופק לכל לקוח, בלי להפיק */
+async function autoInvoicePlan(issue) {
+  if (!(await _aiGate(issue))) return null;
+  return _aiCollect(issue, { dry: true });
+}
+
+/* הרצה לגיליון שאומת — מחזיר HTML של סיכום (או '' אם אין לקוחות אוטומטיים).
+   opt.pick — רק הלקוחות שנבחרו בחלון. בלי opt — כל הלקוחות האוטומטיים. */
+async function autoInvoiceAfterVerify(issue, opt) {
+  opt = opt || {};
+  if (!(await _aiGate(issue))) return '';
+  const { res, ym, none } = await _aiCollect(issue, opt);
+  if (none) return '';
+  // בבחירה מהחלון נאספים גם לקוחות שלא מוגדרים אוטומטית — את מה שדולג להם לא שומרים כפריט פתוח
+  if (opt.pick) for (let i = res.length - 1; i >= 0; i--) { const r = res[i]; if (!['ok', 'nomail', 'fail'].includes(r.st) && r.cid && !isAutoInvoiceCustomer(r.cid)) res.splice(i, 1); }
   try { await _aiSavePending(res); } catch (e) { console.error('auto-invoice pending', e); }
   if (!res.length) return `<div style="margin-top:12px;padding:10px;border-radius:10px;background:#f8fafc;border:1px solid var(--line,#e5e7eb);font-size:.88rem">⚡ חשבוניות אוטומטיות: אין חשבוניות חדשות להפקה בגיליון זה${ym ? ' (כולל חיוב חודשי ' + ym + ')' : ''}.</div>`;
   const ico = { ok: '✅', nomail: '⚠️', skip: '⏭️', fail: '❌', hold: '📄' };
@@ -429,7 +461,73 @@ async function autoInvoiceAfterVerify(issue) {
     <div class="table-wrap"><table class="data"><thead><tr><th>לקוח</th><th>מסמך</th><th>סכום</th><th>מצב</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
 }
 
-/* עטיפת _pvFinish ("סיום ושמירה" באימות מול מודפס) — הפקה אוטומטית וסיכום בחלון הסיום */
+/* ---------- חלון בחירה אחרי "אמת מול מודפס" ---------- */
+let _aiPick = null;
+function _aiPickBoxHtml(issue, rows, ym) {
+  const plan = rows.filter(r => r.st === 'plan');
+  const info = rows.filter(r => r.st !== 'plan');
+  const kindHe = k => (typeof DOC_KIND_HE !== 'undefined' && DOC_KIND_HE[k]) || (k === 'tax_invoice' ? 'חשבונית מס' : 'חשבון עסקה');
+  if (!plan.length) {
+    const why = info.length ? '<div style="margin-top:6px;font-size:.84rem">' + info.map(r => '⏭️ ' + esc(r.name) + ' — ' + esc(r.why || '')).join('<br>') + '</div>' : '';
+    return `<div id="aiPickBox" style="margin-top:12px;padding:10px;border-radius:10px;background:#f8fafc;border:1px solid var(--line,#e5e7eb);font-size:.88rem">⚡ חשבוניות אוטומטיות: אין חשבוניות חדשות להפקה בגיליון ${esc(String(issue.issue_number))}${ym ? ' (כולל חיוב חודשי ' + esc(ym) + ')' : ''}.${why}</div>`;
+  }
+  const trs = plan.map(r => {
+    const on = isAutoInvoiceCustomer(r.cid);
+    const noMail = !_aiEmailOk(r.email);
+    return `<tr><td><input type="checkbox" data-k="${esc(r.k)}" ${on ? 'checked' : ''} onchange="aiPickCount()"></td>
+      <td>${esc(r.name)}${on ? '' : ' <span class="pill">לא מוגדר אוטומטי</span>'}</td><td>${esc(r.what || '')}</td><td>${esc(kindHe(r.docKind))}</td>
+      <td>${money(r.total || 0)}</td><td style="font-size:.82rem">${noMail ? '⚠ אין מייל — יופק ולא יישלח' : ''}</td></tr>`;
+  }).join('');
+  const inf = info.length ? `<div style="margin-top:8px;font-size:.84rem"><b>לא יופק:</b><br>${info.map(r => (r.st === 'hold' ? '📄 ' : '⏭️ ') + esc(r.name) + ' — ' + esc(r.why || '')).join('<br>')}</div>` : '';
+  return `<div id="aiPickBox" style="margin-top:14px;padding:10px;border-radius:10px;border:1px solid var(--line,#e5e7eb);background:#fbfdff">
+    <h4 style="margin:0 0 4px">⚡ חשבוניות אוטומטיות — גיליון ${esc(String(issue.issue_number))}: למי להפיק?</h4>
+    <div class="muted" style="font-size:.84rem;margin-bottom:6px">מסומנים מראש הלקוחות שמוגדרים להפקה אוטומטית. סמן או בטל, ולחץ "הפק". שום דבר לא מופק עד שתלחץ.
+      <a href="#" onclick="event.preventDefault();aiPickAll(true)">סמן הכל</a> · <a href="#" onclick="event.preventDefault();aiPickAll(false)">נקה הכל</a></div>
+    <div class="table-wrap"><table class="data"><thead><tr><th></th><th>לקוח</th><th>על מה</th><th>מסמך</th><th>סכום לפני מע"מ</th><th></th></tr></thead><tbody>${trs}</tbody></table></div>
+    ${inf}
+    <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+      <button id="aiPickGo" class="btn" onclick="aiPickGo()">⚡ הפק</button>
+      <button id="aiPickSkip" class="btn btn-ghost" onclick="aiPickSkip()">לא להפיק עכשיו</button>
+    </div></div>`;
+}
+function _aiPickBoxes() { const b = document.getElementById('aiPickBox'); return b ? [...b.querySelectorAll('input[data-k]')] : []; }
+function aiPickCount() {
+  const n = _aiPickBoxes().filter(x => x.checked).length;
+  const b = document.getElementById('aiPickGo');
+  if (b) { b.textContent = '⚡ הפק ל-' + n + ' לקוחות'; b.disabled = !n; }
+}
+function aiPickAll(on) { _aiPickBoxes().forEach(x => { x.checked = !!on; }); aiPickCount(); }
+async function aiPickGo() {
+  if (!_aiPick) return;
+  const keys = _aiPickBoxes().filter(x => x.checked).map(x => x.getAttribute('data-k'));
+  if (!keys.length) { toast('לא נבחר אף לקוח', true); return; }
+  ['aiPickGo', 'aiPickSkip'].forEach(id => { const b = document.getElementById(id); if (b) b.disabled = true; });
+  const issue = _aiPick.issue; _aiPick = null;
+  let html = '';
+  try { html = await autoInvoiceAfterVerify(issue, { pick: new Set(keys) }); }
+  catch (e) { console.error('auto-invoice', e); toast('שגיאה בחשבוניות האוטומטיות: ' + (e && e.message || e), true); }
+  const box = document.getElementById('aiPickBox');
+  if (box) box.outerHTML = html || '<div style="margin-top:12px;font-size:.88rem">⚡ לא הופקו חשבוניות.</div>';
+}
+function aiPickSkip() {
+  _aiPick = null;
+  const box = document.getElementById('aiPickBox');
+  if (box) box.outerHTML = '<div style="margin-top:12px;padding:10px;border-radius:10px;background:#f8fafc;border:1px solid var(--line,#e5e7eb);font-size:.88rem">⚡ לא הופקו חשבוניות לגיליון. אפשר להפיק מ"חיוב הגיליון", או לסיים שוב את האימות כדי לפתוח את החלון מחדש.</div>';
+}
+async function aiShowPicker(issue) {
+  const p = await autoInvoicePlan(issue);
+  if (!p || p.none) return false;
+  _aiPick = { issue };
+  const html = _aiPickBoxHtml(issue, p.res, p.ym);
+  const m = document.getElementById('viewModal');
+  const act = m && m.querySelector('.m-actions');
+  if (act) act.insertAdjacentHTML('beforebegin', html); else if (m) m.insertAdjacentHTML('beforeend', html);
+  const back = document.getElementById('viewBack'); if (back) back.classList.add('open');
+  aiPickCount();
+  return true;
+}
+
+/* עטיפת _pvFinish ("סיום ושמירה" באימות מול מודפס) — חלון בחירה, ורק אחריו הפקה */
 (function () {
   const orig = window._pvFinish;
   if (typeof orig === 'function' && !orig._aiWrapped) {
@@ -437,15 +535,8 @@ async function autoInvoiceAfterVerify(issue) {
       const issue = (typeof _pvState !== 'undefined' && _pvState) ? _pvState.issue : null;
       const r = await orig.apply(this, arguments);
       if (issue && aiAnyAuto()) {
-        try {
-          const html = await autoInvoiceAfterVerify(issue);
-          if (html) {
-            const m = document.getElementById('viewModal');
-            const act = m && m.querySelector('.m-actions');
-            if (act) act.insertAdjacentHTML('beforebegin', html); else if (m) m.insertAdjacentHTML('beforeend', html);
-            document.getElementById('viewBack').classList.add('open');
-          }
-        } catch (e) { console.error('auto-invoice', e); toast('שגיאה בחשבוניות האוטומטיות: ' + (e && e.message || e), true); }
+        try { await aiShowPicker(issue); }
+        catch (e) { console.error('auto-invoice', e); toast('שגיאה בחשבוניות האוטומטיות: ' + (e && e.message || e), true); }
       }
       return r;
     };

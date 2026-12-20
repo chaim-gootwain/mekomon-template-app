@@ -60,7 +60,7 @@ function setup({ settings = {}, customers, issues, ads, docs = [], charges = [],
   ctx.window = ctx;
   vm.runInContext(rd('issue-billing.js') + '\n' + rd('monthly-billing.js') + '\n'
     + 'var _pvState = null; async function _pvFinish(){ _pvState = null; }\n'
-    + rd('auto-invoice.js') + '\n;globalThis.__t = { autoInvoiceAfterVerify, aiAutoList, aiReceiptAfterPayment, isAutoInvoiceCustomer, toggleAutoInvoice };', ctx);
+    + rd('auto-invoice.js') + '\n;globalThis.__t = { autoInvoiceAfterVerify, autoInvoicePlan, aiShowPicker, aiAutoList, aiReceiptAfterPayment, isAutoInvoiceCustomer, toggleAutoInvoice };', ctx);
   return { T: ctx.__t, calls, tables, ctx };
 }
 
@@ -309,3 +309,41 @@ console.log('auto-invoice: all tests passed');
   assert.ok(!pend.some(p => [21, 22, 23].includes(Number(p.cid))), 'holds are not saved as pending reminders');
 }
 console.log('auto-invoice: contract hold OK');
+
+// 13. חלון בחירה: תוכנית בלי הפקה — כל לקוח עם מה לחייב, גם מי שלא מוגדר אוטומטי
+{
+  const { T, calls } = setup({ settings: S(), customers: CUST, issues: ISS, ads: mkAds() });
+  const p = await T.autoInvoicePlan(ISS[1]);
+  assert.strictEqual(calls.inv.length, 0, 'plan issues nothing');
+  assert.strictEqual(calls.mail.length, 0, 'plan sends nothing');
+  const plan = JSON.parse(JSON.stringify(p.res)).filter(r => r.st === 'plan');
+  assert.deepStrictEqual(plan.map(r => r.cid).sort(), [1, 2, 3, 4], 'all customers with open ads, incl. non-auto');
+  const c1 = plan.find(r => r.cid === 1);
+  assert.strictEqual(c1.k, 'iss11-c1');
+  assert.strictEqual(c1.total, 500);
+  assert.strictEqual(c1.docKind, 'tax_invoice');
+  assert.ok(plan.find(r => r.cid === 3).k.startsWith('m2026-11-c3'), 'monthly plan row at month end');
+  assert.ok(T.isAutoInvoiceCustomer(1) && !T.isAutoInvoiceCustomer(4), 'defaults: auto checked, non-auto unchecked');
+}
+
+// 14. הפקה לפי הבחירה בלבד — גם ללקוח שלא מוגדר אוטומטי, ולא למי שבוטל בחלון
+{
+  const { T, calls } = setup({ settings: S(), customers: CUST, issues: ISS, ads: mkAds() });
+  await T.autoInvoiceAfterVerify(ISS[1], { pick: new Set(['iss11-c4']) });
+  assert.deepStrictEqual(calls.inv.map(c => c.body.customer_id), [4], 'only the picked customer');
+  assert.deepStrictEqual([...calls.inv[0].body.ad_ids], [7]);
+  // אימות חוזר — הלקוח שהופק כבר לא מופיע בתוכנית, השאר כן
+  const p = await T.autoInvoicePlan(ISS[1]);
+  const plan = JSON.parse(JSON.stringify(p.res)).filter(r => r.st === 'plan').map(r => r.cid).sort();
+  assert.deepStrictEqual(plan, [1, 2, 3], 'invoiced customer leaves the plan');
+}
+
+// 15. "סיום ושמירה" באימות — פותח חלון ולא מפיק כלום לבד
+{
+  const { calls, ctx } = setup({ settings: {}, customers: CUST, issues: ISS, ads: mkAds() });
+  vm.runInContext('_pvState = { issue: cache.issues[1] };', ctx);
+  await ctx._pvFinish();
+  assert.strictEqual(calls.inv.length, 0, 'finishing verify does not issue by itself');
+  assert.strictEqual(calls.mail.length, 0);
+}
+console.log('auto-invoice: picker OK');
