@@ -547,6 +547,21 @@ function _pkgAutoPlan(contracts, usedMap, ads) {
   }
   return out;
 }
+/* חבילה ששולמה/חויבה מראש: מודעה שמשויכת אליה מסומנת "חשבונית הופקה" —
+   אחרת הפרסום, חיוב הגיליון וההפקה האוטומטית מחייבים אותה שוב בנפרד
+   (טרקלין, 12.2026: חבילה של 20 שחויבה במלואה, ומודעות ממנה חויבו פר-גיליון). */
+async function pkgMarkPrepaidAds(contractId, adIds) {
+  try {
+    const ids = (adIds || []).map(Number).filter(Boolean);
+    if (!contractId || !ids.length) return 0;
+    const ct = ((await db.from('contracts').select('prepaid').eq('id', contractId).limit(1)).data || [])[0];
+    if (!ct || !ct.prepaid) return 0;
+    const { data } = await db.from('ads').update({ deal_stage: 'invoiced' }).in('id', ids)
+      .or('deal_stage.is.null,deal_stage.not.in.(invoiced,paid)').select('id');
+    return (data || []).length;
+  } catch (e) { console.error('pkg prepaid mark', e); return 0; }
+}
+
 async function pkgAutoLink(customerIds) {
   try {
     const ids = [...new Set((customerIds || []).map(Number).filter(n => n > 0))];
@@ -572,6 +587,7 @@ async function pkgAutoLink(customerIds) {
         // החיוב שנוצר בפרסום — מסומן כשייך לחבילה (הסכום לא משתנה)
         try { await db.from('charges').update({ contract_id: Number(ctId) }).in('ad_id', done).is('contract_id', null); } catch (e) { }
         for (const id of done) { try { await addInteraction('ad', id, 'שויך אוטומטית לחבילה (אותו גודל)'); } catch (e) { } }
+        await pkgMarkPrepaidAds(Number(ctId), done);
       }
     }
     return n;
@@ -587,10 +603,12 @@ async function pkgLinkExistingOpen(contractId) {
   const pk = (await packagesWithRemaining(ct.customer_id)).find(p => p.ct.id === ct.id);
   const left = pk ? pk.left : 0;
   if (!left) { toast('החבילה כבר נוצלה במלואה', true); return; }
-  const ads = await run(db.from('ads').select('id,title,issue_id,status,price,discount,created_at')
+  // רק מודעות שעוד לא חויבו — מודעה שכבר הופקה לה חשבונית (למשל מלפני החבילה)
+  // לא נכנסת לחבילה: היא כבר שולמה בנפרד, ושיוכה רק היה מוריד את יתרת החבילה
+  const ads = (await run(db.from('ads').select('id,title,issue_id,status,price,discount,created_at,deal_stage')
     .eq('customer_id', ct.customer_id).is('contract_id', null).not('status', 'in', '("cancelled","rejected")')
-    .order('created_at', { ascending: true }));
-  if (!ads.length) { toast('אין מודעות לא משויכות'); return; }
+    .order('created_at', { ascending: true }))).filter(a => !['invoiced', 'paid'].includes(a.deal_stage));
+  if (!ads.length) { toast('אין מודעות לא משויכות שטרם חויבו'); return; }
   const iss = id => { const i = (cache.issues || []).find(x => x.id === id); return i ? 'גיליון ' + i.issue_number : ''; };
   const st = s => (typeof STATUS !== 'undefined' && STATUS.ad && STATUS.ad[s]) ? STATUS.ad[s][0] : s;
   document.getElementById('pkgLinkOv')?.remove();
@@ -623,6 +641,7 @@ async function pkgLinkExistingSave(contractId, customerId) {
   // החיוב שנוצר בפרסום (חיוב פר-מודעה) — מסומן כשייך לחבילה; הסכום לא משתנה
   try { await db.from('charges').update({ contract_id: contractId }).in('ad_id', ids).is('contract_id', null); } catch (e) { }
   for (const id of ids) { try { await addInteraction('ad', id, 'שויך לחבילה (מכרטיס הלקוח)'); } catch (e) { } }
+  await pkgMarkPrepaidAds(contractId, ids);
   document.getElementById('pkgLinkOv')?.remove();
   toast(`✓ ${ids.length} מודעות שויכו לחבילה`);
   if (typeof openCustomerCard === 'function') openCustomerCard(customerId);
@@ -649,7 +668,56 @@ async function packageLinkAd(adId, customerId) {
       if (!confirm(`ללקוח חבילה פעילה: ${nameOf('priceList', chosen.ct.price_item_id) || 'חבילה'} — נותרו ${chosen.left} מתוך ${chosen.total}.\nלשייך את המודעה לחבילה? (המונה יירד)`)) return;
     }
     await run(db.from('ads').update({ contract_id: chosen.ct.id }).eq('id', adId));
+    await pkgMarkPrepaidAds(chosen.ct.id, [adId]);
     await addInteraction('ad', adId, `שויך לחבילה (${nameOf('priceList', chosen.ct.price_item_id) || ''}) — נותרו ${chosen.left - 1} מתוך ${chosen.total}`);
     toast(`✓ שויך לחבילה — נותרו ${chosen.left - 1} מתוך ${chosen.total}` + (chosen.left - 1 === 0 ? ' · החבילה נוצלה! 🎉' : ''));
   } catch (e) { console.error('package link', e); }
+}
+
+/* ── חבילה שכבר חויבה, אבל לא סומנה "חויבה מראש" ─────────────────────
+   קורה כשהחשבונית על החבילה הופקה לא מכפתור החבילה (חשבון עסקה מהצ'אט,
+   חשבונית ידנית, או לפני שהחבילה נוצרה במערכת). אז המודעות שלה נולדות
+   "לא חויבו" ומחויבות שוב. _pkgDocMatch מחפש מסמך בתוקף על סכום החבילה
+   (לפני או כולל מע"מ) — כרטיס הלקוח מציג אותו ומציע לסמן את החבילה. */
+function _pkgDocMatch(ct, docs, vatPct) {
+  const net = Number(ct && ct.total_price) || 0;
+  if (net <= 0) return null;
+  const gross = Math.round(net * (1 + (Number(vatPct) > 0 ? Number(vatPct) : 18) / 100) * 100) / 100;
+  const kinds = ['proforma', 'tax_invoice', 'invoice_receipt'];
+  const near = (a, b) => Math.abs(a - b) <= 1;
+  const hits = (docs || []).filter(d => d && d.status === 'issued' && kinds.includes(d.doc_kind))
+    .filter(d => { const g = (typeof _invDocGross === 'function') ? _invDocGross(d) : Number(d.total) || 0; return g > 0 && (near(g, gross) || near(g, net)); });
+  if (!hits.length) return null;
+  // חשבונית מס / מס-קבלה עדיפות על חשבון עסקה (הן המסמך שמחייב בפועל)
+  hits.sort((a, b) => (a.doc_kind === 'proforma') - (b.doc_kind === 'proforma'));
+  return hits[0];
+}
+
+/* סימון ידני: "החבילה כבר חויבה". מסמן את החבילה ואת כל המודעות שלה —
+   מעכשיו הן לא מחויבות בפרסום, בחיוב הגיליון או בהפקה האוטומטית.
+   לא מבטל שום חיוב או מסמך קיים: רק מראה כמה חיובים פתוחים כבר יש על מודעות החבילה. */
+async function pkgMarkPaidOpen(contractId, docNum) {
+  const ct = ((await db.from('contracts').select('*').eq('id', contractId).limit(1)).data || [])[0];
+  if (!ct) { toast('החבילה לא נמצאה', true); return; }
+  if (ct.prepaid) { toast('החבילה כבר מסומנת כמחויבת'); return; }
+  const ads = (await db.from('ads').select('id,deal_stage').eq('contract_id', contractId).not('status', 'in', '("cancelled","rejected")')).data || [];
+  const toMark = ads.filter(a => !['invoiced', 'paid'].includes(a.deal_stage)).length;
+  let openCh = 0;
+  if (ads.length) {
+    try {
+      const ch = (await db.from('charges').select('id,status').in('ad_id', ads.map(a => a.id))).data || [];
+      openCh = ch.filter(c => !['cancelled', 'lost', 'paid'].includes(c.status)).length;
+    } catch (e) { }
+  }
+  const name = nameOf('priceList', ct.price_item_id) || 'החבילה';
+  if (!confirm(`לסמן ש"${name} × ${ct.total_inserts}" כבר חויבה${docNum ? ' (מסמך ' + docNum + ')' : ''}?\n\n` +
+    `• ${toMark} מודעות מהחבילה יסומנו "חשבונית הופקה".\n` +
+    `• מודעות חדשות מהחבילה לא יחויבו בנפרד: לא בפרסום, לא בחיוב הגיליון ולא בהפקה האוטומטית.\n` +
+    `• לא מופק ולא מבוטל שום מסמך או חיוב.` +
+    (openCh ? `\n\n⚠ למודעות מהחבילה יש כבר ${openCh} חיובים פתוחים בנפרד. הם נשארים — כדאי לבדוק אותם בכרטסת.` : ''))) return;
+  if (typeof markContractPrepaid !== 'function') { toast('פונקציית הסימון לא זמינה', true); return; }
+  await markContractPrepaid(contractId);
+  try { await addInteraction('customer', ct.customer_id, `החבילה "${name} × ${ct.total_inserts}" סומנה כמחויבת מראש${docNum ? ' (מסמך ' + docNum + ')' : ''}`); } catch (e) { }
+  toast('✓ החבילה סומנה כמחויבת — המודעות שלה לא יחויבו שוב');
+  if (typeof openCustomerCard === 'function') openCustomerCard(ct.customer_id);
 }
