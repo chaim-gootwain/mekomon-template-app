@@ -153,7 +153,7 @@ function invPanelHtml(cust, docs, issMap) {
       ? `<button class="btn btn-sm" onclick="invIssueReceiptFor(${d.id})">🧾 ${d.doc_kind === 'tax_invoice' ? 'קבלה' : 'מס-קבלה'}</button>` : ''}
           ${d.status === 'issued' && d.doc_kind === 'proforma' && !d.settled_at && typeof profile !== 'undefined' && profile.role === 'admin'
       ? `<button class="btn btn-sm btn-ghost" onclick="invReissue(${d.id})" title="מפיק חשבון עסקה חדש עם אותן שורות (כולל המשפט הקבוע של הלקוח), ומבטל את הישן ביטול פנימי">🔁 הפק מחדש</button>` : ''}
-          ${d.status === 'issued' && d.doc_kind !== 'credit'
+          ${d.status === 'issued' && d.doc_kind !== 'credit' && !_invIsReceiptReversal(d)
       ? `<button class="btn btn-sm btn-danger-ghost" onclick="invCredit(${d.id})">🚫 ביטול</button>` : ''}</td>
     </tr>`).join('');
   return `<div class="inv-panel">
@@ -679,6 +679,31 @@ async function invCredit(docId, opts = {}) {
   }
 }
 
+/* קבלת ביטול: קבלה (400) עם סכום שלילי שמבטלת קבלה קודמת ב-EZcount. אותה
+   אסור לבטל שוב — ביטולה היה מפיק קבלה חיובית חדשה. */
+function _invIsReceiptReversal(d) {
+  if (!d || d.doc_kind !== 'receipt') return false;
+  return Number(d.total) < 0 || !!(d.raw && d.raw._reverses);
+}
+/* גוף ההפקה של קבלת הביטול. לפי EZcount: "לביטול הקבלה מוציאים שוב את אותה
+   הקבלה (type 400) רק שכל הנתונים צריכים להיות שליליים". אותו אמצעי תשלום,
+   אותו סכום בסימן הפוך. transaction_id נגזר מהקבלה — לחיצה כפולה לא מפיקה
+   שני ביטולים. בלי סכום ידוע — null (לא מפיקים קבלה על ₪0). פונקציה טהורה. */
+function _invReceiptReverseBody(d, fallbackSum) {
+  const num = String((d && d.doc_number) || '').trim();
+  if (!num) return null;
+  const cd = d.raw && d.raw.calculatedData;
+  let sum = Number(d.total) > 0 ? Number(d.total) : (cd && Number(cd.price_total) > 0 ? Number(cd.price_total) : Number(fallbackSum) || 0);
+  sum = Math.round(sum * 100) / 100;
+  if (!(sum > 0)) return null;
+  return {
+    transaction_id: 'emu-rcpt-cancel-' + num,
+    customer_id: d.customer_id, doc_kind: 'receipt',
+    payment: { method: d.payment_method || 'transfer', sum: -sum },
+    comment: 'ביטול קבלה מס\' ' + num,
+  };
+}
+
 /* ── ביטול קבלה רגילה (בלי חשבונית זיכוי) ─────────────────────────
    _invReceiptRevertPlan: מה לבטל בכרטסת. תשלומים עם תג הקבלה נמחקים;
    כל חיוב שהם סגרו חוזר לסטטוס לפי מה ששולם עליו בלעדיהם; חיוב "מכירה
@@ -706,6 +731,7 @@ function _invReceiptRevertPlan(num, payments, charges) {
 async function invCancelReceipt(d, adsNote) {
   const num = String(d.doc_number || '').trim();
   if (!num) { toast('לקבלה אין מספר — לא ניתן לאתר את התשלום שלה', true); return; }
+  if (_invIsReceiptReversal(d)) { toast('זו קבלת ביטול של קבלה קודמת — אותה לא מבטלים', true); return; }
   const cid = d.customer_id;
   const pays = ((await db.from('payments').select('id,charge_id,amount,notes').eq('customer_id', cid).ilike('notes', '%#doc:' + num + '%')).data || [])
     .filter(p => _icHasDocTag(p.notes, num));
@@ -713,10 +739,26 @@ async function invCancelReceipt(d, adsNote) {
   const chs = chIds.length ? ((await db.from('charges').select('id,amount,status,notes,invoice_number').in('id', chIds)).data || []) : [];
   const allPays = chIds.length ? ((await db.from('payments').select('id,charge_id,amount,notes').in('charge_id', chIds)).data || []) : [];
   const plan = _invReceiptRevertPlan(num, [...allPays, ...pays.filter(p => !allPays.some(a => a.id === p.id))], chs);
+  const rev = _invReceiptReverseBody(d, plan.paidSum);
+  if (!rev) { toast('לא אותר סכום הקבלה ' + num + ' — לא ניתן לבטל אותה ב-EZcount אוטומטית. שום דבר לא שונה', true); return; }
   if (!confirm('לבטל את הקבלה ' + num + '?\n\n' +
+    '• ב-EZcount תופק קבלת ביטול: קבלה על ' + money(rev.payment.sum) + ' (אותה קבלה בסכום שלילי — כך EZcount מבטל קבלה).\n' +
     '• לא מופקת חשבונית זיכוי — קבלה אינה מסמך הכנסה.\n' +
-    (plan.payIds.length ? '• רישום התשלום (' + money(plan.paidSum) + ') יימחק מהכרטסת, והחוב שהקבלה סגרה יחזור לפתוח.\n' : '• לא נמצא בכרטסת תשלום של הקבלה — רק הקבלה תסומן כמבוטלת.\n') +
-    '• את הקבלה עצמה ב-EZcount צריך לבטל גם שם (ביטול מסמך).' + (adsNote || ''))) return;
+    (plan.payIds.length ? '• רישום התשלום (' + money(plan.paidSum) + ') יימחק מהכרטסת, והחוב שהקבלה סגרה יחזור לפתוח.' : '• לא נמצא בכרטסת תשלום של הקבלה — הכרטסת לא תשתנה.') + (adsNote || ''))) return;
+  // קודם EZcount: אם ההפקה נכשלה — לא משנים כלום במערכת
+  let data = null;
+  try {
+    const r = await db.functions.invoke('ezcount-doc', { body: rev });
+    if (r.error) {
+      let msg = 'שגיאה';
+      try { if (r.error.context && typeof r.error.context.json === 'function') { const j = await r.error.context.json(); msg = j.detail || j.error || msg; } } catch (e) { }
+      throw new Error(msg);
+    }
+    data = r.data;
+  } catch (e) { toast('הביטול ב-EZcount נכשל: ' + (e.message || e) + ' — שום דבר לא שונה', true); return; }
+  if (!data || !data.ok) { toast('הביטול ב-EZcount נכשל: ' + ((data && data.error) || 'לא ידוע') + ' — שום דבר לא שונה', true); return; }
+  const revNum = (data.document && data.document.doc_number) ? String(data.document.doc_number) : '';
+  try { if (data.document && data.document.id) await db.from('documents').update({ raw: { ...(data.document.raw || {}), _reverses: num } }).eq('id', data.document.id); } catch (e) { }
   try {
     if (plan.payIds.length) { const { error } = await db.from('payments').delete().in('id', plan.payIds); if (error) throw error; }
     for (const u of plan.statusUpdates) { const { error } = await db.from('charges').update({ status: u.status }).eq('id', u.id); if (error) throw error; }
@@ -724,10 +766,10 @@ async function invCancelReceipt(d, adsNote) {
     // מסמך המקור שהקבלה סגרה — חוזר ל"פתוח" (כדי ש"לקוח שילם" יציע אותו שוב)
     try { await db.from('documents').update({ settled_at: null, settled_by_doc: null }).eq('customer_id', cid).eq('settled_by_doc', num); } catch (e) { }
     await db.from('documents').update({ status: 'cancelled' }).eq('id', d.id);
-    let _nAds = 0; try { _nAds = await invRevertDocAds(d); } catch (e) { console.error('revert ads', e); }
-    try { await addInteraction('customer', cid, '🚫 בוטלה קבלה ' + num + ' (בלי חשבונית זיכוי)' + (plan.payIds.length ? ' · נמחק תשלום ' + money(plan.paidSum) : '') + ' · לבטל גם ב-EZcount'); } catch (e) { }
-    toast('✓ הקבלה ' + num + ' בוטלה במערכת' + (plan.payIds.length ? ' והתשלום הוסר' : '') + ' · לבטל אותה גם ב-EZcount');
-  } catch (e) { toast('שגיאה בביטול הקבלה: ' + (e.message || e), true); }
+    try { await invRevertDocAds(d); } catch (e) { console.error('revert ads', e); }
+    try { await addInteraction('customer', cid, '🚫 בוטלה קבלה ' + num + ' · ב-EZcount הופקה קבלת ביטול ' + revNum + (plan.payIds.length ? ' · נמחק תשלום ' + money(plan.paidSum) : '')); } catch (e) { }
+    toast('✓ הקבלה ' + num + ' בוטלה · ב-EZcount הופקה קבלת ביטול ' + revNum + (plan.payIds.length ? ' · התשלום הוסר מהכרטסת' : ''));
+  } catch (e) { toast('קבלת הביטול ' + revNum + ' הופקה ב-EZcount, אבל עדכון הכרטסת נכשל: ' + (e.message || e), true); }
   if (typeof openCustomerCard === 'function') openCustomerCard(cid);
 }
 
