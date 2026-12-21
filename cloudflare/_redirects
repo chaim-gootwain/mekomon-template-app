@@ -1,0 +1,4 @@
+# כללי הפניה ל-Cloudflare Pages (המקבילה של [[redirects]] ב-netlify.toml).
+# build.sh מעתיק את הקובץ ל-dist/_redirects רק בבנייה של Cloudflare.
+# קישור מקוצר לטופס מודעות הלוח: /luach → הטופס (ה-URL נשאר /luach)
+/luach /portal/luach 200
