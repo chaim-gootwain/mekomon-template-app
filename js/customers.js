@@ -274,6 +274,7 @@ openPage('customers');
 }
 
 /* --- כרטיס הלקוח: מרכז את כל המידע --- */
+const _custAutoLinkDone = new Set();
 async function openCustomerCard(id) {
 _ccEnsureCss();
 let c = _customers.find(x => x.id === id);
@@ -293,6 +294,14 @@ loadTimeline('customer', id),
 custPortalToken(id),
 ]);
 
+// חיוב מודעה כפול שכבר כלול בחשבונית של אותו גיליון — משויך אוטומטית (וטוענים מחדש)
+if (canMoney && !_custAutoLinkDone.has(id)) {
+  _custAutoLinkDone.add(id); // פעם אחת לכרטיס בסשן — בלי לולאה
+  try {
+    const _n = await custAutoLinkDupCharges(charges, ads);
+    if (_n) { toast(`🔗 ${_n} חיובים כפולים שויכו אוטומטית לחשבונית`); return openCustomerCard(id); }
+  } catch (e) { console.warn('auto link dup charges', e); }
+}
 const totalCharged = charges.filter(x => !['cancelled', 'lost'].includes(x.status)).reduce((s, x) => s + Number(x.amount), 0);
 const totalPaid = payments.reduce((s, x) => s + Number(x.amount), 0);
 const debt = totalCharged - totalPaid;
@@ -1068,7 +1077,7 @@ function _custLedgerHtml(charges, payments, ads) {
       <td style="color:#b91c1c">${r.type === 'charge' ? money(r.amount) : ''}</td>
       <td style="color:#15803d">${r.type === 'pay' ? money(r.amount) : ''}</td>
       <td><b style="color:${bal > 0.001 ? '#b91c1c' : '#15803d'}">${money(bal)}</b></td>
-      <td style="white-space:nowrap">${r.linkTo && profile.role !== 'admin' ? `<span class="muted" style="font-size:.78rem" title="שיוך החיוב לחשבונית משנה את הכרטסת — פעולת מנהל">🔗 לשיוך לחשבונית ${esc(r.linkTo)} ע״י מנהל</span> ` : ''}${r.linkTo && profile.role === 'admin' ? `<button class="btn btn-sm" title="המודעה כבר כלולה בחשבונית — החיוב הנפרד יבוטל והמודעה תסומן 'חויבה'" onclick="custAdChargeToDoc(${r.id}, ${r.cid}, '${esc(r.linkTo)}')">🔗 שייך לחשבונית ${esc(r.linkTo)}</button> ` : ''}${canCancel && openCharge ? `<button class="btn btn-sm btn-danger-ghost" title="ביטול חיוב (חוב כפול / נרשם בטעות)" onclick="custChargeCancel(${r.id}, ${r.cid})">✕</button>` : ''}${canCancel && r.orphan ? `<button class="btn btn-sm btn-danger-ghost" title="הסרת שורת הזיכוי מהכרטסת (מסמך הזיכוי ב-EZcount נשאר)" onclick="custOrphanCreditRemove(${r.id}, ${r.cid}, '${esc(r.orphan)}')">✕ הסר</button>` : ''}</td>
+      <td style="white-space:nowrap">${r.linkTo && ['admin', 'sales'].includes(profile.role) ? `<button class="btn btn-sm" title="המודעה כבר כלולה בחשבונית — החיוב הנפרד יבוטל והמודעה תסומן 'חויבה'" onclick="custAdChargeToDoc(${r.id}, ${r.cid}, '${esc(r.linkTo)}')">🔗 שייך לחשבונית ${esc(r.linkTo)}</button> ` : ''}${canCancel && openCharge ? `<button class="btn btn-sm btn-danger-ghost" title="ביטול חיוב (חוב כפול / נרשם בטעות)" onclick="custChargeCancel(${r.id}, ${r.cid})">✕</button>` : ''}${canCancel && r.orphan ? `<button class="btn btn-sm btn-danger-ghost" title="הסרת שורת הזיכוי מהכרטסת (מסמך הזיכוי ב-EZcount נשאר)" onclick="custOrphanCreditRemove(${r.id}, ${r.cid}, '${esc(r.orphan)}')">✕ הסר</button>` : ''}</td>
     </tr>`;
   }).join('');
   return `<div class="table-wrap"><table class="data"><thead><tr><th>תאריך</th><th>תיאור</th><th>חיוב</th><th>תשלום</th><th>יתרה</th><th></th></tr></thead><tbody>${body}</tbody></table></div>`;
@@ -1076,18 +1085,62 @@ function _custLedgerHtml(charges, payments, ads) {
 
 /* שיוך חיוב מודעה פתוח לחשבונית שכבר הופקה עליה: החיוב הנפרד מבוטל (רק בלי
    תשלומים), והמודעה מסומנת "חויבה" — כך פרסום מאוחר שלה לא ייצור חיוב נוסף. */
+/* שיוך דרך RPC ‏link_ad_charge_to_doc (מיגרציה 2026-12-21) — עובד גם לסוכן (ללקוחות שלו).
+   מופע בלי המיגרציה: מנהל ממשיך בדרך הישנה (עדכון ישיר), סוכן מקבל הודעה. */
+async function _custLinkChargeRpc(chargeId, docNum) {
+  const { error } = await db.rpc('link_ad_charge_to_doc', { p_charge_id: chargeId, p_doc_number: String(docNum) });
+  if (!error) return 'ok';
+  if (/function .*link_ad_charge_to_doc|could not find the function/i.test(error.message || '')) return 'missing';
+  throw error;
+}
+/* אוטומטי בפתיחת הכרטיס: חיוב מודעה פתוח, שאותו גיליון כבר הופקה עליו חשבונית ללקוח,
+   הסכום תואם (מחיר / מחיר כולל מע"מ), ורק מודעה אחת של הלקוח מתאימה לחשבונית הזו.
+   השרת בודק שוב (פתוח, בלי תשלומים, מסמך פעיל של הלקוח, הרשאה). מחזיר כמה שויכו. */
+async function custAutoLinkDupCharges(charges, ads) {
+  if (!['admin', 'sales'].includes(profile.role)) return 0;
+  const live = (charges || []).filter(c => !['cancelled', 'lost'].includes(c.status));
+  const dupOf = _custDupAdCharges(live, ads);
+  const _vat = 1 + ((Number((cache.settings || {}).vat_rate) > 0 ? Number(cache.settings.vat_rate) : 18) / 100);
+  const invAmt = {};
+  live.forEach(c => { if (!c.ad_id && c.invoice_number && /מחשבונית/.test(c.notes || '') && Number(c.amount) > 0) invAmt[String(c.invoice_number)] = Number(c.amount); });
+  const byInv = {};
+  live.forEach(c => {
+    const inv = dupOf[c.id];
+    if (!inv || inv === '—' || !['pending', 'overdue'].includes(c.status)) return;
+    const a = Number(c.amount) || 0, ia = invAmt[inv];
+    if (!(a > 0) || !(ia > 0)) return;
+    if (!(Math.abs(ia - a * _vat) < 0.05 || Math.abs(ia - a) < 0.01)) return;
+    (byInv[inv] = byInv[inv] || []).push(c);
+  });
+  let n = 0;
+  for (const inv in byInv) {
+    if (byInv[inv].length !== 1) continue; // כמה מודעות מתאימות — לא מנחשים, נשאר כפתור ידני
+    const c = byInv[inv][0];
+    try {
+      const r = await _custLinkChargeRpc(c.id, inv);
+      if (r === 'missing') return n; // מופע בלי המיגרציה — אין שיוך אוטומטי
+      n++;
+      try { await addInteraction('ad', c.ad_id, 'שויך אוטומטית לחשבונית ' + inv + ' — החיוב הכפול בוטל'); } catch (e) { }
+    } catch (e) { console.warn('auto link', c.id, e); }
+  }
+  return n;
+}
 async function custAdChargeToDoc(chargeId, custId, docNum) {
-  // ביטול החיוב הנפרד = עדכון charges — לסוכן אין הרשאה (zz_sales_charges), ולכן מנהל בלבד
-  if (profile.role !== 'admin') { toast('שיוך חיוב לחשבונית — פעולת מנהל', true); return; }
+  if (!['admin', 'sales'].includes(profile.role)) return;
   const ch = await run(db.from('charges').select('id,ad_id,amount,description,status,notes').eq('id', chargeId).single());
   if (!ch || !['pending', 'overdue'].includes(ch.status)) { toast('החיוב כבר לא פתוח', true); return; }
   const pays = await run(db.from('payments').select('id').eq('charge_id', chargeId));
   if ((pays || []).length) { toast('לחיוב הזה נרשמו תשלומים — אי אפשר לשייך אותו לחשבונית. טפל דרך זיכוי.', true); return; }
   if (!confirm('המודעה "' + (ch.description || '') + '" (' + money(ch.amount) + ') כלולה בחשבונית ' + docNum + '?\n' +
     'החיוב הנפרד יבוטל, והמודעה תסומן "חויבה" — החוב יישאר רק על החשבונית.')) return;
-  await run(db.from('charges').update({
-    status: 'cancelled', notes: ((ch.notes || '') + ' · הוחלף בחשבונית ' + docNum + ' (שיוך מהכרטסת)').trim(),
-  }).eq('id', chargeId));
+  let via = 'missing';
+  try { via = await _custLinkChargeRpc(chargeId, docNum); } catch (e) { toast('השיוך נכשל: ' + (e.message || e), true); return; }
+  if (via === 'missing') {
+    if (profile.role !== 'admin') { toast('שיוך חיוב לחשבונית — פעולת מנהל (חסרה מיגרציה במופע)', true); return; }
+    await run(db.from('charges').update({
+      status: 'cancelled', notes: ((ch.notes || '') + ' · הוחלף בחשבונית ' + docNum + ' (שיוך מהכרטסת)').trim(),
+    }).eq('id', chargeId));
+  }
   if (ch.ad_id) {
     try {
       const doc = ((await db.from('documents').select('*').eq('customer_id', custId).eq('doc_number', String(docNum)).eq('status', 'issued').limit(1)).data || [])[0];
