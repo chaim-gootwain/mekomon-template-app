@@ -1068,7 +1068,7 @@ function _custLedgerHtml(charges, payments, ads) {
       <td style="color:#b91c1c">${r.type === 'charge' ? money(r.amount) : ''}</td>
       <td style="color:#15803d">${r.type === 'pay' ? money(r.amount) : ''}</td>
       <td><b style="color:${bal > 0.001 ? '#b91c1c' : '#15803d'}">${money(bal)}</b></td>
-      <td style="white-space:nowrap">${r.linkTo && ['admin', 'sales'].includes(profile.role) ? `<button class="btn btn-sm" title="המודעה כבר כלולה בחשבונית — החיוב הנפרד יבוטל והמודעה תסומן 'חויבה'" onclick="custAdChargeToDoc(${r.id}, ${r.cid}, '${esc(r.linkTo)}')">🔗 שייך לחשבונית ${esc(r.linkTo)}</button> ` : ''}${canCancel && openCharge ? `<button class="btn btn-sm btn-danger-ghost" title="ביטול חיוב (חוב כפול / נרשם בטעות)" onclick="custChargeCancel(${r.id}, ${r.cid})">✕</button>` : ''}${canCancel && r.orphan ? `<button class="btn btn-sm btn-danger-ghost" title="הסרת שורת הזיכוי מהכרטסת (מסמך הזיכוי ב-EZcount נשאר)" onclick="custOrphanCreditRemove(${r.id}, ${r.cid}, '${esc(r.orphan)}')">✕ הסר</button>` : ''}</td>
+      <td style="white-space:nowrap">${r.linkTo && profile.role !== 'admin' ? `<span class="muted" style="font-size:.78rem" title="שיוך החיוב לחשבונית משנה את הכרטסת — פעולת מנהל">🔗 לשיוך לחשבונית ${esc(r.linkTo)} ע״י מנהל</span> ` : ''}${r.linkTo && profile.role === 'admin' ? `<button class="btn btn-sm" title="המודעה כבר כלולה בחשבונית — החיוב הנפרד יבוטל והמודעה תסומן 'חויבה'" onclick="custAdChargeToDoc(${r.id}, ${r.cid}, '${esc(r.linkTo)}')">🔗 שייך לחשבונית ${esc(r.linkTo)}</button> ` : ''}${canCancel && openCharge ? `<button class="btn btn-sm btn-danger-ghost" title="ביטול חיוב (חוב כפול / נרשם בטעות)" onclick="custChargeCancel(${r.id}, ${r.cid})">✕</button>` : ''}${canCancel && r.orphan ? `<button class="btn btn-sm btn-danger-ghost" title="הסרת שורת הזיכוי מהכרטסת (מסמך הזיכוי ב-EZcount נשאר)" onclick="custOrphanCreditRemove(${r.id}, ${r.cid}, '${esc(r.orphan)}')">✕ הסר</button>` : ''}</td>
     </tr>`;
   }).join('');
   return `<div class="table-wrap"><table class="data"><thead><tr><th>תאריך</th><th>תיאור</th><th>חיוב</th><th>תשלום</th><th>יתרה</th><th></th></tr></thead><tbody>${body}</tbody></table></div>`;
@@ -1077,7 +1077,8 @@ function _custLedgerHtml(charges, payments, ads) {
 /* שיוך חיוב מודעה פתוח לחשבונית שכבר הופקה עליה: החיוב הנפרד מבוטל (רק בלי
    תשלומים), והמודעה מסומנת "חויבה" — כך פרסום מאוחר שלה לא ייצור חיוב נוסף. */
 async function custAdChargeToDoc(chargeId, custId, docNum) {
-  if (!['admin', 'sales'].includes(profile.role)) return;
+  // ביטול החיוב הנפרד = עדכון charges — לסוכן אין הרשאה (zz_sales_charges), ולכן מנהל בלבד
+  if (profile.role !== 'admin') { toast('שיוך חיוב לחשבונית — פעולת מנהל', true); return; }
   const ch = await run(db.from('charges').select('id,ad_id,amount,description,status,notes').eq('id', chargeId).single());
   if (!ch || !['pending', 'overdue'].includes(ch.status)) { toast('החיוב כבר לא פתוח', true); return; }
   const pays = await run(db.from('payments').select('id').eq('charge_id', chargeId));
