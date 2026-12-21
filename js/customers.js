@@ -446,7 +446,7 @@ ${canMoney ? `
 ${contracts.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>חבילה</th><th>נוצל</th><th>מחיר</th><th>מצב</th><th></th></tr></thead><tbody>
 ${contracts.map(ct => `<tr><td>${esc(nameOf('priceList', ct.price_item_id))} × ${ct.total_inserts}${ct.is_standing_order ? ' <span class="pill amber" title="הוראת קבע חודשית">🔁 הו"ק</span>' : ''}</td>
 <td id="ctUsed${ct.id}">—</td><td>${money(ct.total_price)}</td>
-<td>${ct.active ? '<span class="pill green">פעיל</span>' : '<span class="pill">הסתיים</span>'}</td>
+<td>${ct.active ? '<span class="pill green">פעיל</span>' : '<span class="pill">הסתיים</span>'}${ct.prepaid ? ' <span class="pill blue" title="הופקה חשבונית על החבילה — המודעות שלה לא מחויבות בנפרד">חויבה ✓</span>' : ''}<div id="ctPre${ct.id}"></div></td>
 <td>${(typeof invoicesOn === 'function' && invoicesOn() && ['admin', 'sales'].includes(profile.role) && typeof contractInvoice === 'function') ? `<button class="btn btn-sm" onclick="event.stopPropagation(); contractInvoice(${ct.id})" title="הפק חשבונית על החבילה">🧾 הפק</button>` : ''}</td></tr>`).join('')}
 </tbody></table></div>` : '<p class="muted" style="margin:0">אין חבילות</p>'}
 ${contracts.filter(ct => Array.isArray(ct.payment_plan) && ct.payment_plan.length).map(ct => `<div style="margin-top:14px"><b>לוח תשלומים — ${esc(nameOf('priceList', ct.price_item_id))}</b>${(typeof dealPlanHtml==='function'?dealPlanHtml(ct):'')}</div>`).join('')}
@@ -462,6 +462,21 @@ ${_custLedgerHtml(charges, payments, ads)}
 
 document.getElementById('viewBack').classList.add('open');
 
+// חבילה שנראה שכבר חויבה (יש מסמך על סכומה) אבל לא סומנה — הצעה לסמן,
+// כדי שהמודעות שלה לא יחויבו שוב בנפרד
+let _ccDocs = null;
+const _ccPkgDocs = async () => { if (_ccDocs === null) { _ccDocs = (typeof loadCustomerDocs === 'function') ? await loadCustomerDocs(id) : []; } return _ccDocs; };
+for (const ct of contracts) {
+  if (!ct.active || ct.prepaid || ct.is_standing_order || typeof pkgMarkPaidOpen !== 'function' || !['admin', 'sales'].includes(profile.role)) continue;
+  if (!(Number(ct.total_inserts) > 1)) continue;
+  try {
+    const hit = (typeof _pkgDocMatch === 'function') ? _pkgDocMatch(ct, await _ccPkgDocs(), (cache.settings || {}).vat_rate) : null;
+    const el = document.getElementById('ctPre' + ct.id);
+    if (el && hit) el.innerHTML = `<button class="btn btn-sm" style="margin-top:4px;font-size:.78rem;background:#fffbeb;border:1px solid #f59e0b;color:#92400e" onclick="event.stopPropagation(); pkgMarkPaidOpen(${ct.id}, '${esc(String(hit.doc_number || ''))}')" title="נמצא מסמך על סכום החבילה — סמן שהיא כבר חויבה, כדי שהמודעות שלה לא יחויבו שוב">⚠ נראה שכבר חויבה (${esc(String(hit.doc_number || ''))}) — סמן</button>`;
+    else if (el) el.innerHTML = `<button class="btn btn-sm btn-ghost" style="margin-top:4px;font-size:.75rem" onclick="event.stopPropagation(); pkgMarkPaidOpen(${ct.id}, '')" title="החבילה חויבה במסמך אחר — סמן, כדי שהמודעות שלה לא יחויבו שוב בנפרד">סמן שכבר חויבה</button>`;
+  } catch (e) { }
+}
+
 // ניצול חוזים — שאילתה קטנה לכל חוזה (קריא ופשוט לדיבוג)
 for (const ct of contracts) {
 const { count } = await db.from('ads').select('id', { count: 'exact', head: true })
@@ -474,8 +489,10 @@ cel.innerHTML = `${_used} מתוך ${_tot}` + (_done ? ` <span class="pill red" 
 // מודעות של הלקוח שלא שויכו לשום חבילה (למשל הוזנו לפני שהחבילה נוצרה) — הצעה לשייך
 if (ct.active && !_done && typeof pkgLinkExistingOpen === 'function' && ['admin', 'sales'].includes(profile.role)) {
   try {
+    // רק מודעות שטרם חויבו (אותו תנאי כמו בחלון השיוך)
     const { count: _un } = await db.from('ads').select('id', { count: 'exact', head: true })
-      .eq('customer_id', ct.customer_id).is('contract_id', null).not('status', 'in', '("cancelled","rejected")');
+      .eq('customer_id', ct.customer_id).is('contract_id', null).not('status', 'in', '("cancelled","rejected")')
+      .or('deal_stage.is.null,deal_stage.not.in.(invoiced,paid)');
     if (_un) cel.innerHTML += `<div><button class="btn btn-sm btn-ghost" style="margin-top:4px;font-size:.78rem" onclick="pkgLinkExistingOpen(${ct.id})" title="מודעות של הלקוח שלא שויכו לחבילה — לא נספרות בניצול">🔗 ${_un} מודעות לא משויכות — שייך</button></div>`;
   } catch (e) { }
 }
