@@ -647,7 +647,10 @@ async function invCredit(docId, opts = {}) {
     } catch (e) { toast('שגיאה: ' + (e.message || e), true); }
     return;
   }
-  // מסמכי מס (חשבונית מס / מס-קבלה / קבלה) — חשבונית זיכוי (330) כדין, מזכה מע"מ
+  // קבלה רגילה אינה מסמך מס על הכנסה — ביטולה לא מפיק חשבונית זיכוי (שמזכה מע"מ
+  // ומקטינה הכנסה). מבטלים רק את הקבלה ואת רישום התשלום, והחוב שהיא סגרה חוזר לפתוח.
+  if (d.doc_kind === 'receipt') { await invCancelReceipt(d, _adsNote); return; }
+  // מסמכי מס (חשבונית מס / מס-קבלה) — חשבונית זיכוי (330) כדין, מזכה מע"מ
   if (!confirm('לבטל את "' + (DOC_KIND_HE[d.doc_kind] || d.doc_kind) + ' ' + num + '" ע"י הפקת חשבונית זיכוי?' + _adsNote)) return;
   const parentUuid = (d.raw && d.raw.doc_uuid) || d.doc_uuid || null;
   const body = {
@@ -674,6 +677,58 @@ async function invCredit(docId, opts = {}) {
       if (typeof openCustomerCard === 'function') openCustomerCard(d.customer_id);
     }
   }
+}
+
+/* ── ביטול קבלה רגילה (בלי חשבונית זיכוי) ─────────────────────────
+   _invReceiptRevertPlan: מה לבטל בכרטסת. תשלומים עם תג הקבלה נמחקים;
+   כל חיוב שהם סגרו חוזר לסטטוס לפי מה ששולם עליו בלעדיהם; חיוב "מכירה
+   ישירה" שהקבלה עצמה יצרה (כשלא היה חוב פתוח) מבוטל. פונקציה טהורה. */
+function _invReceiptRevertPlan(num, payments, charges) {
+  const tagged = (payments || []).filter(p => _icHasDocTag(p.notes, num));
+  const payIds = tagged.map(p => p.id);
+  const gone = new Set(payIds);
+  const paidSum = Math.round(tagged.reduce((s, p) => s + (Number(p.amount) || 0), 0) * 100) / 100;
+  const chargeIds = [...new Set(tagged.map(p => p.charge_id).filter(Boolean))];
+  const cancelCharges = [], statusUpdates = [];
+  for (const id of chargeIds) {
+    const ch = (charges || []).find(c => c.id === id);
+    if (!ch) continue;
+    // חיוב שהקבלה עצמה יצרה (לא היה חוב פתוח לסגור) — מתבטל יחד איתה
+    if (_icHasDocTag(ch.notes, num) && /מכירה ישירה/.test(ch.notes || '')) { cancelCharges.push(id); continue; }
+    const rest = (payments || []).filter(p => p.charge_id === id && !gone.has(p.id)).reduce((s, p) => s + (Number(p.amount) || 0), 0);
+    const amt = Number(ch.amount) || 0;
+    const st = rest >= amt - 0.001 ? 'paid' : (rest > 0.001 ? 'partial' : (ch.invoice_number || /#doc:/.test(ch.notes || '') ? 'invoiced' : 'pending'));
+    if (st !== ch.status) statusUpdates.push({ id, status: st });
+  }
+  return { payIds, paidSum, cancelCharges, statusUpdates };
+}
+
+async function invCancelReceipt(d, adsNote) {
+  const num = String(d.doc_number || '').trim();
+  if (!num) { toast('לקבלה אין מספר — לא ניתן לאתר את התשלום שלה', true); return; }
+  const cid = d.customer_id;
+  const pays = ((await db.from('payments').select('id,charge_id,amount,notes').eq('customer_id', cid).ilike('notes', '%#doc:' + num + '%')).data || [])
+    .filter(p => _icHasDocTag(p.notes, num));
+  const chIds = [...new Set(pays.map(p => p.charge_id).filter(Boolean))];
+  const chs = chIds.length ? ((await db.from('charges').select('id,amount,status,notes,invoice_number').in('id', chIds)).data || []) : [];
+  const allPays = chIds.length ? ((await db.from('payments').select('id,charge_id,amount,notes').in('charge_id', chIds)).data || []) : [];
+  const plan = _invReceiptRevertPlan(num, [...allPays, ...pays.filter(p => !allPays.some(a => a.id === p.id))], chs);
+  if (!confirm('לבטל את הקבלה ' + num + '?\n\n' +
+    '• לא מופקת חשבונית זיכוי — קבלה אינה מסמך הכנסה.\n' +
+    (plan.payIds.length ? '• רישום התשלום (' + money(plan.paidSum) + ') יימחק מהכרטסת, והחוב שהקבלה סגרה יחזור לפתוח.\n' : '• לא נמצא בכרטסת תשלום של הקבלה — רק הקבלה תסומן כמבוטלת.\n') +
+    '• את הקבלה עצמה ב-EZcount צריך לבטל גם שם (ביטול מסמך).' + (adsNote || ''))) return;
+  try {
+    if (plan.payIds.length) { const { error } = await db.from('payments').delete().in('id', plan.payIds); if (error) throw error; }
+    for (const u of plan.statusUpdates) { const { error } = await db.from('charges').update({ status: u.status }).eq('id', u.id); if (error) throw error; }
+    if (plan.cancelCharges.length) { const { error } = await db.from('charges').update({ status: 'cancelled' }).in('id', plan.cancelCharges); if (error) throw error; }
+    // מסמך המקור שהקבלה סגרה — חוזר ל"פתוח" (כדי ש"לקוח שילם" יציע אותו שוב)
+    try { await db.from('documents').update({ settled_at: null, settled_by_doc: null }).eq('customer_id', cid).eq('settled_by_doc', num); } catch (e) { }
+    await db.from('documents').update({ status: 'cancelled' }).eq('id', d.id);
+    let _nAds = 0; try { _nAds = await invRevertDocAds(d); } catch (e) { console.error('revert ads', e); }
+    try { await addInteraction('customer', cid, '🚫 בוטלה קבלה ' + num + ' (בלי חשבונית זיכוי)' + (plan.payIds.length ? ' · נמחק תשלום ' + money(plan.paidSum) : '') + ' · לבטל גם ב-EZcount'); } catch (e) { }
+    toast('✓ הקבלה ' + num + ' בוטלה במערכת' + (plan.payIds.length ? ' והתשלום הוסר' : '') + ' · לבטל אותה גם ב-EZcount');
+  } catch (e) { toast('שגיאה בביטול הקבלה: ' + (e.message || e), true); }
+  if (typeof openCustomerCard === 'function') openCustomerCard(cid);
 }
 
 /* ── קישור מסמך ↔ מודעות ─────────────────────────────────────────
