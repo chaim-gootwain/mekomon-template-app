@@ -370,6 +370,8 @@ function _pvNewAdOpen(){
     +'<div style="margin-bottom:4px">לקוח: <b id="pvNaCustName"></b></div>'
     +'<select id="pvNaSize" onchange="_pvNewAdSizeChange()" style="width:100%;padding:6px;margin-bottom:4px;box-sizing:border-box"><option value="">— בחר גודל —</option>'+opts+'</select>'
     +'<input id="pvNaPrice" type="number" step="0.01" placeholder="מחיר" style="width:100%;padding:6px;margin-bottom:4px;box-sizing:border-box">'
+    +'<div id="pvNaDisc" class="muted" style="font-size:.8rem;margin-bottom:4px"></div>'
+    +'<div id="pvNaCatField" style="margin-bottom:4px"></div>'
     +'<input id="pvNaTitle" placeholder="כותרת / הערה (רשות)" style="width:100%;padding:6px;margin-bottom:6px;box-sizing:border-box">'
     +'<button class="btn btn-sm" onclick="_pvNewAdSave()">שמור מודעה לעמוד</button> '
     +'<button class="btn btn-sm btn-ghost" onclick="_pvNaClose()">ביטול</button>'
@@ -415,6 +417,17 @@ function _pvNewAdPick(id){
   var i=document.getElementById('pvNaCust'); if(i) i.value=c.name||'';
   var f=document.getElementById('pvNaForm'); if(f) f.style.display='';
   var ti=document.getElementById('pvNaTitle'); if(ti && !ti.value) ti.value=c.name||'';
+  var d=document.getElementById('pvNaDisc'), pct=Number(c.fixed_discount)||0;
+  if(d) d.textContent = pct>0 ? ('הנחה קבועה מהכרטיס: '+pct+'% — תוחל בשמירה') : '';
+  _pvNewAdCatPaint();
+}
+/* שדה "סוג לחשבונית" — כמו בהוספת מודעה רגילה, רק ללקוח שהחשבונית שלו מפוצלת לפי סוגים (monthly-billing.js) */
+function _pvNewAdCatPaint(){
+  var f=document.getElementById('pvNaCatField'); if(!f) return;
+  var sel=document.getElementById('pvNaSize');
+  var sz=sel?(Number(sel.value)||null):null;
+  var h=(_pvNewAd && _pvNewAd.customer_id && typeof ecCatFieldHtml==='function') ? ecCatFieldHtml(_pvNewAd.customer_id, sz, 'pvNaCat') : '';
+  f.innerHTML=h||'';
 }
 function _pvNewAdSizeChange(){
   var sel=document.getElementById('pvNaSize'); if(!sel) return;
@@ -422,6 +435,7 @@ function _pvNewAdSizeChange(){
   var p=opt?opt.getAttribute('data-price'):'';
   var pi=document.getElementById('pvNaPrice');
   if(pi && p!=null && p!=='') pi.value=p;
+  _pvNewAdCatPaint();
 }
 async function _pvNewAdSave(){
   if(!_pvNewAd || !_pvNewAd.customer_id){ toast('בחר לקוח', true); return; }
@@ -430,9 +444,13 @@ async function _pvNewAdSave(){
   if(!itemId){ toast('בחר גודל', true); return; }
   var pv=parseFloat((document.getElementById('pvNaPrice').value||'').trim());
   var title=(document.getElementById('pvNaTitle').value||'').trim();
-  var rec={ issue_id:_pvState.issue.id, customer_id:_pvNewAd.customer_id, price_item_id:itemId, price:isNaN(pv)?null:pv, title:title||_pvNewAd.customer_name, page_number:_pvState.page, status:'placed' };
+  var price=isNaN(pv)?null:pv;
+  // הנחה קבועה מכרטיס הלקוח — כמו בהוספת מודעה רגילה (ads.js / issue-entry.js)
+  var discount=(price>0 && typeof custFixedDiscountAmount==='function') ? (custFixedDiscountAmount(_pvNewAd.customer_id, price)||0) : 0;
+  var rec={ issue_id:_pvState.issue.id, customer_id:_pvNewAd.customer_id, price_item_id:itemId, price:price, discount:discount, title:title||_pvNewAd.customer_name, page_number:_pvState.page, status:'placed' };
   try{
     var data=await run(db.from('ads').insert(rec).select().single());
+    if(data && typeof ecSaveCatFromField==='function') await ecSaveCatFromField('pvNaCat', data.id, _pvNewAd.customer_id, itemId);
     if(data){ _pvState.ads.push(data); _pvState.changes.push({ t:'added', cust:nameOf('customers', data.customer_id), from:null, to:_pvState.page }); }
     _pvSyncFlatplan();
     toast('המודעה נוספה לעמוד '+_pvState.page);
