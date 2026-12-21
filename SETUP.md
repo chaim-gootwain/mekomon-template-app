@@ -85,3 +85,20 @@
 הטוקנים חלים גם על קוד צד-הלקוח (סנכרון) וגם על ה-Edge Functions (`@@PAPER_NAME@@`,
 `@@PAPER_EMAIL@@` בפריסה). לבנייה-מחדש של התבנית מקוד חי: ערוך את ערכי-המקור ב-`tokenize.py`
 והרץ `python3 tokenize.py <תיקייה>`.
+
+## אחסון ב-Cloudflare Pages (חלופה ל-Netlify)
+
+האתר הוא קבצים סטטיים שמדברים ישירות עם Supabase, ולכן אפשר לארח אותו ב-Cloudflare Pages.
+Netlify ממשיך לעבוד כמו היום: שום דבר בבנייה שלו לא משתנה.
+
+1. ב-Cloudflare: Workers & Pages → Create → Pages → Connect to Git, ולבחור את ריפו המופע.
+2. הגדרות הבנייה: Build command = `bash build.sh`, Build output directory = `dist`.
+3. build.sh מזהה בנייה של Cloudflare (CF_PAGES=1) ובונה את `dist/` עם הקבצים הציבוריים בלבד,
+   כולל `_redirects` ו-`_headers` מתיקיית `cloudflare/` ודף `404.html`.
+4. לבדוק בכתובת `*.pages.dev`: כניסה, המסכים, פורטל הלקוח, `/luach`, ודף אישור הגהה.
+5. לחבר את הדומיין של הלקוח (Custom domains), ולעדכן ב-Supabase → Authentication → URL Configuration
+   את Site URL ואת Redirect URLs לכתובת החדשה.
+
+פונקציות Netlify: התבנית קוראת ל-`/.netlify/functions/` (pay-link, portal-pay, luach-pay, ad-image-pdf).
+במופע שאין בו את הפונקציות האלה המסכים כבר מתנהגים כמו "אין סליקה" (404), וכך גם ב-Cloudflare.
+מופע שיש בו את הפונקציות (עמנואל) לא עובר ל-Cloudflare לפני שהן מועברות לשרת אחר.

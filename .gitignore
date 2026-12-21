@@ -9,3 +9,6 @@ bundle.hash.json
 .claude/settings.local.json
 .env
 .env.*
+
+# תיקיית הבנייה של Cloudflare Pages
+dist/
