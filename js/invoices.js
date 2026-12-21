@@ -104,6 +104,8 @@ function _invDocGross(d) {
 }
 /* רישום חוב פתוח למסמך שהופק בלי רשומת חוב — דרך מנגנון "השלמת חוב מחשבוניות" (כולל בדיקת כפילות) */
 async function invDocToLedger(docId) {
+  // רישום חוב = הוספת charge — לסוכן אין הרשאה, ולכן מנהל בלבד
+  if (profile.role !== 'admin') { toast('רישום חוב בכרטסת — פעולת מנהל', true); return; }
   const d = (await db.from('documents').select('*').eq('id', docId).limit(1)).data?.[0];
   if (!d) { toast('מסמך לא נמצא', true); return; }
   const gross = _invDocGross(d);
@@ -148,7 +150,7 @@ function invPanelHtml(cust, docs, issMap) {
       <td>${_invDocGross(d) > 0 ? money(_invDocGross(d)) : (d.total != null ? money(d.total) : '—')}${d._noLedger ? `<div style="font-size:.72rem;color:var(--danger,#c0392b);margin-top:2px">⚠ לא נרשם בחוב</div>` : ''}</td>
       <td>${invStatusPill(d.status)}${d._creditedBy ? `<div style="font-size:.72rem;color:var(--muted);margin-top:2px">זיכוי ${esc(d._creditedBy)}</div>` : ''}</td>
       <td>${d.pdf_url ? `<a class="btn btn-sm btn-ghost" href="${esc(d.pdf_url)}" target="_blank" rel="noopener">PDF</a>` : ''}
-          ${d._noLedger ? `<button class="btn btn-sm" style="background:#d35400;color:#fff" onclick="invDocToLedger(${d.id})" title="המסמך הופק אבל החוב לא נרשם — יוצר חוב פתוח בכרטסת">📌 רשום בחוב</button>` : ''}
+          ${d._noLedger && profile.role === 'admin' ? `<button class="btn btn-sm" style="background:#d35400;color:#fff" onclick="invDocToLedger(${d.id})" title="המסמך הופק אבל החוב לא נרשם — יוצר חוב פתוח בכרטסת">📌 רשום בחוב</button>` : ''}
           ${d.status === 'issued' && ['proforma', 'tax_invoice'].includes(d.doc_kind) && ((d.raw && d.raw.doc_uuid) || d.doc_uuid)
       ? `<button class="btn btn-sm" onclick="invIssueReceiptFor(${d.id})">🧾 ${d.doc_kind === 'tax_invoice' ? 'קבלה' : 'מס-קבלה'}</button>` : ''}
           ${d.status === 'issued' && d.doc_kind === 'proforma' && !d.settled_at && typeof profile !== 'undefined' && profile.role === 'admin'
