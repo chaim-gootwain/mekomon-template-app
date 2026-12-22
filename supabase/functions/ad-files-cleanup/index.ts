@@ -13,8 +13,9 @@
 //
 // הגדרה ריקה / 0 = כבוי. שתי ההגדרות כבויות כברירת מחדל.
 //
-// תזמון: פעם ביום (Dashboard → Integrations → Cron: Authorization עם מפתח
-// ה-anon + כותרת x-cron-secret עם CRON_SECRET), כמו weekly-reminders.
+// תזמון: פעם בחודש (חיים, 22.12.2026). המתזמן קורא ב-1 וב-2 לחודש
+// (Authorization עם מפתח ה-anon + כותרת x-cron-secret עם CRON_SECRET),
+// והפונקציה מוחקת רק ב-1 לחודש, או ב-2 לחודש כשה-1 חל בשבת.
 // לא רץ בשבת (שישי 14:00 עד מוצאי שבת 21:00).
 //
 // מנהל מחובר:
@@ -43,6 +44,16 @@ function shabbatNow() {
   const wd = (parts.find((p) => p.type === 'weekday')?.value || '').toLowerCase().slice(0, 3);
   const hour = Number(parts.find((p) => p.type === 'hour')?.value) % 24;
   return (wd === 'fri' && hour >= 14) || (wd === 'sat' && hour < 21);
+}
+// האם היום תור המחיקה החודשית (תאריך ישראל): ה-1 לחודש שאינו שבת,
+// או ה-2 לחודש כשהוא יום ראשון (כלומר ה-1 חל בשבת)
+export function monthlyDue(day, dow) {
+  return (day === 1 && dow !== 6) || (day === 2 && dow === 0);
+}
+function israelDayDow() {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Jerusalem', weekday: 'short', day: 'numeric' }).formatToParts(new Date());
+  const wd = (parts.find((p) => p.type === 'weekday')?.value || '').toLowerCase().slice(0, 3);
+  return { day: Number(parts.find((p) => p.type === 'day')?.value), dow: { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 }[wd] };
 }
 // '30' → 30; ריק / לא מספר / 0 / שלילי → 0 (כבוי)
 export function days(v) {
@@ -97,6 +108,10 @@ Deno.serve(async (req) => {
 
     if (!adDays && !proDays) return json({ ok: true, off: true, ad_days: 0, prospect_days: 0 });
     if (!dry && shabbatNow()) return json({ ok: true, skipped: 'shabbat' });
+    if (isScheduledCall) {
+      const { day, dow } = israelDayDow();
+      if (!monthlyDue(day, dow)) return json({ ok: true, skipped: 'not_due' });
+    }
 
     // השרת מחזיר עד 1000 שורות בקריאה — שולפים בעמודים, בסדר קבוע
     const rows = [];
