@@ -86,4 +86,7 @@ const ea = readFileSync(new URL('../supabase/functions/extract-advertisers/index
 assert.ok(/buildSystem\(paperName, region, contentRules, excludeFields\)/.test(ea));
 assert.ok(/נותן שירות מקומי[^\n]*far/.test(ea), 'נותן שירות בלי מיקום נחשב רחוק');
 
+// הרשימה נשלפת בעמודים (השרת מחזיר עד 1000 שורות בקריאה)
+assert.ok(/\.range\(from, from \+ PAGE - 1\)/.test(ts) && /const PAGE = 1000;/.test(ts), 'שליפה בעמודים');
+
 console.log('ad-files-cleanup: all tests passed');

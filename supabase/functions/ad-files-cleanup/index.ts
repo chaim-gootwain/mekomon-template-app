@@ -61,6 +61,7 @@ export function summarize(rows) {
   s.prospect_mb = Math.round(s.prospect_mb * 10) / 10;
   return s;
 }
+const PAGE = 1000;
 const chunks = (arr, n) => { const out = []; for (let i = 0; i < arr.length; i += n) out.push(arr.slice(i, i + n)); return out; };
 
 Deno.serve(async (req) => {
@@ -97,9 +98,15 @@ Deno.serve(async (req) => {
     if (!adDays && !proDays) return json({ ok: true, off: true, ad_days: 0, prospect_days: 0 });
     if (!dry && shabbatNow()) return json({ ok: true, skipped: 'shabbat' });
 
-    const { data: cand, error: cErr } = await svc.rpc('ad_files_retention_candidates', { p_ad_days: adDays, p_prospect_days: proDays });
-    if (cErr) return json({ error: 'שליפת הרשימה נכשלה: ' + cErr.message }, 500);
-    const rows = cand || [];
+    // השרת מחזיר עד 1000 שורות בקריאה — שולפים בעמודים, בסדר קבוע
+    const rows = [];
+    for (let from = 0; ; from += PAGE) {
+      const { data: cand, error: cErr } = await svc.rpc('ad_files_retention_candidates', { p_ad_days: adDays, p_prospect_days: proDays })
+        .order('kind').order('path').range(from, from + PAGE - 1);
+      if (cErr) return json({ error: 'שליפת הרשימה נכשלה: ' + cErr.message }, 500);
+      rows.push(...(cand || []));
+      if (!cand || cand.length < PAGE) break;
+    }
     const summary = summarize(rows);
     if (dry) return json({ ok: true, dry: true, ad_days: adDays, prospect_days: proDays, ...summary });
 
