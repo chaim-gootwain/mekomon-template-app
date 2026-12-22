@@ -82,6 +82,13 @@ with checks as (
   select 90, 'פונקציית מחיקת מידע ישן',
          to_regprocedure('public.privacy_retention_purge(boolean)') is not null,
          '2026-12-22_privacy_retention.sql'
+
+  union all
+  -- 10. רשימת קבצי המודעות למחיקה — רק לפונקציית השרת, לא למשתמשים
+  select 100, 'רשימת קבצים למחיקה חסומה למשתמשים',
+         not has_function_privilege('authenticated', 'public.ad_files_retention_candidates(int, int)', 'execute'),
+         '2026-12-22_ad_files_retention.sql'
+  where to_regprocedure('public.ad_files_retention_candidates(int, int)') is not null
 )
 select item, ok, case when ok then '' else fix end as fix
 from checks

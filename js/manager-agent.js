@@ -337,7 +337,7 @@ async function mgrShowClips(p) {
     const wait = icSay('שולף את הגזירים של <b>' + esc(name) + '</b>... ⏳');
     const pubs = await custPubsFetch(cid, Number(inp.issue_from) || null, Number(inp.issue_to) || null);
     wait && wait.remove();
-    const { ads, clipOf, proofOf, issNum } = pubs;
+    const { ads, proofOf, issNum } = pubs;
     if (!ads.length) {
       icSay('לא נמצאו מודעות ל<b>' + esc(name) + '</b>' + ((inp.issue_from || inp.issue_to) ? ' בטווח המבוקש' : '') + '.');
       summary = 'לא נמצאו מודעות ללקוח בטווח המבוקש.';
@@ -350,7 +350,7 @@ async function mgrShowClips(p) {
         <td>${issNum[a.issue_id] != null ? 'גיליון ' + issNum[a.issue_id] : heDate(a.created_at)}</td>
         <td>${esc(a.title)}</td><td>${pill('ad', a.status)}</td>
         <td>${(proofOf && proofOf[a.id]) ? `<button class="btn btn-sm btn-ghost" onclick="adProofOpen(${a.issue_id}, ${a.customer_id})" title="העמוד מהגיליון">🗞️</button>`
-          : clipOf[a.id] ? `<button class="btn btn-sm btn-ghost" onclick="adFileOpen('${escJs(clipOf[a.id].storage_path)}')" title="קובץ המודעה">📎</button>` : '—'}</td>
+          : '—'}</td>
       </tr>`).join('');
       icSay('ל<b>' + esc(name) + '</b>: <b>' + ads.length + '</b> מודעות, מהן <b>' + published + '</b> פורסמו · <b>' + pubs.clips.length + '</b> גזירים זמינים.' +
         '<div class="table-wrap" style="margin-top:8px;max-height:280px;overflow:auto"><table class="data"><thead><tr><th>גיליון</th><th>מודעה</th><th>סטטוס</th><th>גזיר</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +

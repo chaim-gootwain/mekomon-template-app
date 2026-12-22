@@ -11,8 +11,9 @@
      • מפרסם שכבר ברשימה → מצטבר (appearances, sources, הגודל הגדול).
      • אזור רחוק / תוכן לא מתאים → status=filtered (לשונית "סוננו", ניתן להחזיר).
      • צילום המודעה נחתך מהעמוד ונשמר ב-ad-files/prospects/.
-   "העבר ללידים" פותח טופס ליד ממולא → ליד רגיל + status=converted.
-   הצילום מוצג גם בכרטיס הליד (עטיפה של openLeadCard — בלי לגעת ב-leads.js).
+   "העבר ללידים" פותח טופס ליד ממולא → ליד רגיל, והמפרסם והצילום שלו
+   נמחקים מהרשימה (הוא כבר בלידים; הסריקה הבאה מזהה אותו כליד קיים).
+   מחיקה אוטומטית אחרי חודש: ad-files-cleanup (settings.prospects_retention_days).
    דורש: migrations/2026-10-06_prospects.sql
    ============================================================ */
 
@@ -32,7 +33,6 @@ const PS_TABS = [
   { id: 'new', t: 'לטיפול' },
   { id: 'winback', t: 'לקוחות עבר — להחזיר' },
   { id: 'filtered', t: 'סוננו' },
-  { id: 'converted', t: 'הועברו ללידים' },
   { id: 'rejected', t: 'לא רלוונטי' },
 ];
 
@@ -597,6 +597,13 @@ function psToLead(id) {
     try { await addInteraction('lead', lead.id, 'הליד נוצר מסריקת PDF' + (last.pub ? ' (' + last.pub + ')' : '')); } catch (e) { }
     await run(db.from('prospects').update({ status: 'converted', lead_id: lead.id, updated_at: new Date().toISOString() }).eq('id', id));
     r.status = 'converted'; r.lead_id = lead.id;
+    // מפרסם שהועבר ללידים יוצא מהרשימה מיד — הוא כבר בלידים (חיים, 22.12.2026).
+    // אם המחיקה נכשלת הוא נשאר מסומן "הועבר", והמחיקה האוטומטית תסיים אותו.
+    try {
+      if (r.image_path) await db.storage.from(PS_BUCKET).remove([r.image_path]);
+      const { error: delErr } = await db.from('prospects').delete().eq('id', id);
+      if (!delErr) _ps.rows = _ps.rows.filter(x => x.id !== id);
+    } catch (e) { console.error('prospect remove after convert', e); }
     toast('✓ נוסף ליד — ' + rec.name);
     psDrawList();
   });
