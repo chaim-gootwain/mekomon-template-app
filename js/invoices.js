@@ -151,8 +151,10 @@ function invPanelHtml(cust, docs, issMap) {
       <td>${invStatusPill(d.status)}${d._creditedBy ? `<div style="font-size:.72rem;color:var(--muted);margin-top:2px">זיכוי ${esc(d._creditedBy)}</div>` : ''}</td>
       <td>${d.pdf_url ? `<a class="btn btn-sm btn-ghost" href="${esc(d.pdf_url)}" target="_blank" rel="noopener">PDF</a>` : ''}
           ${d._noLedger && profile.role === 'admin' ? `<button class="btn btn-sm" style="background:#d35400;color:#fff" onclick="invDocToLedger(${d.id})" title="המסמך הופק אבל החוב לא נרשם — יוצר חוב פתוח בכרטסת">📌 רשום בחוב</button>` : ''}
-          ${d.status === 'issued' && ['proforma', 'tax_invoice'].includes(d.doc_kind) && ((d.raw && d.raw.doc_uuid) || d.doc_uuid)
+          ${d.status === 'issued' && ['proforma', 'tax_invoice'].includes(d.doc_kind) && !d.settled_at && ((d.raw && d.raw.doc_uuid) || d.doc_uuid)
       ? `<button class="btn btn-sm" onclick="invIssueReceiptFor(${d.id})">🧾 ${d.doc_kind === 'tax_invoice' ? 'קבלה' : 'מס-קבלה'}</button>` : ''}
+          ${d.status === 'issued' && ['proforma', 'tax_invoice'].includes(d.doc_kind) && d.settled_at
+      ? `<span class="pill green" title="שולם — נסגר במסמך תשלום">✓ שולם${d.settled_by_doc ? ' · ' + esc(d.settled_by_doc) : ''}</span>` : ''}
           ${d.status === 'issued' && d.doc_kind === 'proforma' && !d.settled_at && typeof profile !== 'undefined' && profile.role === 'admin'
       ? `<button class="btn btn-sm btn-ghost" onclick="invReissue(${d.id})" title="מפיק חשבון עסקה חדש עם אותן שורות (כולל המשפט הקבוע של הלקוח), ומבטל את הישן ביטול פנימי">🔁 הפק מחדש</button>` : ''}
           ${d.status === 'issued' && d.doc_kind !== 'credit' && !_invIsReceiptReversal(d)
@@ -239,6 +241,7 @@ async function invIssuePayment(cid) {
 async function invIssueReceiptFor(docId) {
   const d = await run(db.from('documents').select('*').eq('id', docId).single());
   if (!d) { toast('מסמך לא נמצא', true); return; }
+  if (d.settled_at) { toast('המסמך כבר נסגר במסמך תשלום' + (d.settled_by_doc ? ' ' + d.settled_by_doc : '') + ' — לא מפיקים קבלה נוספת', true); return; }
   const parentUuid = (d.raw && d.raw.doc_uuid) || d.doc_uuid || null;
   if (!parentUuid) { toast('חסר מזהה מסמך לשיוך', true); return; }
   const kind = d.doc_kind === 'tax_invoice' ? 'receipt' : 'invoice_receipt';
