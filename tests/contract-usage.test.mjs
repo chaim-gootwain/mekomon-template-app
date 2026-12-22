@@ -9,24 +9,26 @@ const ctx = { console, cache: {}, profile: {}, window: {}, document: { getElemen
 vm.createContext(ctx);
 vm.runInContext(src, ctx);
 
-const iss = { 1: 'published', 2: 'published', 3: 'planning' };
+const iss = { 1: 'published', 2: { status: 'published', issue_number: 2 }, 3: 'planning' };
 
 // 1) פורסמה נספרת, שוריינה לגיליון פתוח לא נספרת כפורסמה, מבוטלת לא נספרת בכלל
 {
   const ct = { id: 7, total_inserts: 4, used_offset: 0 };
   const ads = [
     { contract_id: 7, status: 'published', issue_id: 1 },
-    { contract_id: 7, status: 'placed', issue_id: 2 },     // בגיליון שיצא, לא סומנה
+    { contract_id: 7, status: 'placed', issue_id: 2 },     // בגיליון שיצא, בלי עמוד — לא הודפסה
+    { contract_id: 7, status: 'placed', issue_id: 2, page_number: 12 }, // בעמוד — הודפסה, לא סומנה
     { contract_id: 7, status: 'committee', issue_id: 3 },  // שוריינה
     { contract_id: 7, status: 'cancelled', issue_id: 2 },
     { contract_id: 8, status: 'published', issue_id: 1 },  // חוזה אחר
   ];
   const b = ctx.ctUsageBreakdown(ct, ads, iss);
-  assert.equal(b.used, 3);
-  assert.equal(b.published, 1);
-  assert.equal(b.stuck, 1);
+  assert.equal(b.used, 4);
+  assert.equal(b.published, 2, 'פורסמה + הודפסה לפי האימות');
+  assert.equal(b.printedOnly, 1);
+  assert.equal(b.notPrinted, 1);
   assert.equal(b.reserved, 1);
-  assert.equal(b.left, 1);
+  assert.equal(b.left, 0);
 }
 
 // 2) used_offset נכנס גם לנוצל וגם לפורסם (כמו בכרטיס הלקוח)
