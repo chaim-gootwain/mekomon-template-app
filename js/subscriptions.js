@@ -204,6 +204,21 @@ const c = (typeof _contracts !== 'undefined') ? _contracts.find(x => x.id === id
 subContractModal(c || { id });
 };
 
+/* הגיליון שתאריך החלוקה או הדפוס שלו הכי קרוב לתאריך שמור, עד 3 ימים — או null */
+function subNearestIssueId(date, issues) {
+const t = Date.parse(String(date || '').slice(0, 10));
+if (!Number.isFinite(t)) return null;
+let best = null, bestD = Infinity;
+for (const i of issues || []) {
+// מרחק מתאריך החלוקה או מתאריך הדפוס — הקרוב מביניהם
+const ds = [i.publish_date, i.print_date].map(x => Date.parse(String(x || '').slice(0, 10))).filter(Number.isFinite);
+if (!ds.length) continue;
+const dd = Math.min(...ds.map(p => Math.abs(p - t))) / 86400000;
+if (dd < bestD) { bestD = dd; best = i.id; }
+}
+return bestD <= 3 ? best : null;
+}
+
 /* ---------- יצירת מודעות מחוזים לפי תדירות (צד לקוח) ---------- */
 function subIssueMatches(issue, contract, allIssues) {
 const cad = contract.cadence || 'every';
@@ -222,7 +237,12 @@ return idxA % 2 === 0;
 }
 if (cad === 'selected') {
 const dates = Array.isArray(contract.selected_dates) ? contract.selected_dates : [];
-return dates.includes(issue.publish_date) || dates.includes(issue.print_date);
+if (dates.includes(issue.publish_date) || dates.includes(issue.print_date)) return true;
+// תאריך שמור שלא תואם בדיוק (למשל הלקוח ביקש "לפי יום ראשון" והגיליון מחולק במוצ"ש) —
+// משויך לגיליון שתאריך החלוקה או הדפוס שלו הכי קרוב אליו, עד 3 ימים (פישמן, 12.2026: 4 תאריכים
+// ביום אחר מתאריכי הגיליונות ולא נוצרה להם מודעה)
+const pool = (allIssues || []).some(i => i.id === issue.id) ? allIssues : [...(allIssues || []), issue];
+return dates.some(d => subNearestIssueId(d, pool) === issue.id);
 }
 // חודשי / דו-חודשי: הגיליון הראשון של החודש (לפי חודש הסגירה לדפוס, עם נפילה לתאריך חלוקה)
 const _ed = (i) => (i.print_date || i.publish_date) || '';

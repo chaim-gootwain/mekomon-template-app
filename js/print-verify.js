@@ -323,11 +323,47 @@ async function _pvAddDo(adId) {
   _pvRender();
 }
 
+/* גיליון שכבר פורסם (סומן "פורסם" לפני האימות): מודעה שנוספה, הוזזה או נשארה משובצת
+   בעמוד אחרי הפרסום המרוכז נשארת "שובצה" — בלי סימון "פורסמה" ובלי חיוב (בדיקה 22.12.2026:
+   52 מודעות כאלה בגיליונות 302–317). כאן, בסיום האימות, מוצע לסמן אותן כפורסמו — באישור.
+   הסימון עובר דרך route_ad('publish'), כמו בפרסום המרוכז, כך שהחיוב נוצר באותו מסלול,
+   ומודעה שכבר חויבה/שולמה או שייכת לחבילה ששולמה מראש לא מקבלת חיוב נוסף.
+   מודעה בלי עמוד (סומנה "לא הודפס") לא נוגעים בה. */
+async function _pvPublishLate(issue) {
+  try {
+    if (!issue || typeof profile === 'undefined' || profile.role !== 'admin') return '';
+    const iss = ((await db.from('issues').select('id,status').eq('id', issue.id).limit(1)).data || [])[0];
+    if (!iss || !['published', 'closed'].includes(iss.status)) return '';
+    const ads = ((await db.from('ads').select('id,customer_id,status,page_number,price,discount,deal_stage')
+      .eq('issue_id', issue.id).in('status', ['placed', 'approved']).gt('page_number', 0)).data || []);
+    if (!ads.length) return '';
+    const net = a => Math.max(0, (Number(a.price) || 0) - (Number(a.discount) || 0));
+    const toBill = ads.filter(a => !['invoiced', 'paid'].includes(a.deal_stage));
+    const sum = toBill.reduce((s, a) => s + net(a), 0);
+    const names = [...new Set(ads.map(a => nameOf('customers', a.customer_id)).filter(Boolean))].slice(0, 8).join(', ');
+    if (!confirm(`${ads.length} מודעות הודפסו בגיליון ${issue.issue_number} אבל לא סומנו "פורסמה" (${names}).\n` +
+      `לסמן אותן כפורסמו?` + (sum ? `\nייווצרו חיובים בכרטסת בסך ${money(sum)} (לפני מע"מ). לא תופק חשבונית.` : '\nלא ייווצר חיוב חדש — הן כבר חויבו או ללא מחיר.'))) {
+      return `${ads.length} מודעות שהודפסו נשארו "שובצה" — לא סומנו כפורסמו.`;
+    }
+    let ok = 0; const fail = [];
+    for (const a of ads) {
+      try {
+        if (a.status !== 'placed') await run(db.from('ads').update({ status: 'placed' }).eq('id', a.id));
+        const { error } = await db.rpc('route_ad', { p_ad_id: a.id, p_action: 'publish', p_note: 'פורסמה — אומתה כמודפסת (אמת מול מודפס)' });
+        if (error) throw error;
+        ok++;
+      } catch (e) { fail.push(nameOf('customers', a.customer_id) || ('#' + a.id)); console.error('pv publish late', a.id, e); }
+    }
+    return `✓ ${ok} מודעות שהודפסו סומנו כפורסמו` + (fail.length ? ` · נכשלו: ${esc(fail.join(', '))}` : '') + '.';
+  } catch (e) { console.error('pv publish late', e); return ''; }
+}
+
 async function _pvFinish() {
   const st = _pvState; if (!st) return;
   if (st.url) { try { URL.revokeObjectURL(st.url); } catch (e) { } }
   await _pvMarkDone(st.issue.issue_number);
   const ch = st.changes;
+  const pubNote = await _pvPublishLate(st.issue);
   const summary = ch.length ? ch.map(c => {
     if (c.t === 'not_printed') return '• ' + c.cust + ' — לא הודפס (הוסר מעמ׳ ' + (c.from || '?') + ')';
     if (c.t === 'moved') return '• ' + c.cust + ' — עבר מעמ׳ ' + (c.from || '?') + ' לעמ׳ ' + c.to;
@@ -336,7 +372,7 @@ async function _pvFinish() {
   }).join('<br>') : 'לא בוצעו שינויים — העימוד תואם למודפס. 👍';
   document.getElementById('viewModal').innerHTML = `
     <h3>✓ האימות הושלם — גיליון ${st.issue.issue_number}</h3>
-    <p style="line-height:1.7">${summary}</p>
+    <p style="line-height:1.7">${summary}</p>${pubNote ? `<p style="line-height:1.6;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:6px 9px">${pubNote}</p>` : ''}
     <div class="m-actions"><button class="btn" onclick="document.getElementById('viewBack').classList.remove('open')">סגירה</button></div>`;
   document.getElementById('viewBack').classList.add('open');
   _pvState = null;
