@@ -19,7 +19,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="css/tokens.css">
 <link rel="stylesheet" href="css/animations.css">
-<link rel="stylesheet" href="css/style.css?v=1797373390">
+<link rel="stylesheet" href="css/style.css?v=1797933812">
 <script>
 /* רשת ביטחון: קישור הזמנה/איפוס-סיסמה שנחת בדף הראשי (כשהכתובת לא רשומה
    ב-Redirect URLs של Supabase) מופנה לדף קביעת הסיסמה לפני שהאפליקציה
@@ -95,7 +95,7 @@ if (/[#&]type=(invite|recovery)/.test(location.hash)) {
 onkeydown="if(event.key==='Enter')doAuth()"></div>
 <button class="btn btn-block" id="authBtn" onclick="doAuth()">כניסה</button>
 <div class="auth-err" id="authErr"></div>
-<div class="auth-toggle" id="authToggle">אין לך חשבון? <a onclick="toggleAuthMode()">הרשמה</a></div>
+<div class="auth-toggle" id="authToggle">אין לך חשבון? מנהל המערכת שולח לך הזמנה למייל.</div>
 <div class="auth-toggle"><a onclick="forgotPw()">שכחתי סיסמה</a></div>
 </div>
 </div>
@@ -170,7 +170,7 @@ onkeydown="if(event.key==='Enter')doAuth()"></div>
 api.js — תשתית משותפת (חייב ראשון)
 app.js — התחברות, ניווט, דשבורד
 שאר הקבצים — מודול לכל תחום, אפשר לערוך כל אחד בנפרד -->
-<script defer src="app.bundle.js?v=1797373390"></script>
+<script defer src="app.bundle.js?v=1797933812"></script>
 
 <script>if("serviceWorker" in navigator){window.addEventListener("load",function(){navigator.serviceWorker.register("sw.js").catch(function(){});});}</script>
 </body>
