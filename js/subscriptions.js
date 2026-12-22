@@ -51,8 +51,8 @@ ${SUB_CADENCES.map(o => `<option value="${o.v}" ${o.v === cad ? 'selected' : ''}
 <div class="field"><label id="subPriceLbl">מחיר כולל (₪, לפני מע"מ) *</label><input id="subPrice" type="number" value="${c.total_price != null ? c.total_price : ''}" dir="ltr" oninput="subPriceRecalc()">
 <p id="subPriceHint" class="muted" style="font-size:.76rem;margin-top:2px"></p></div>
 <div class="field"><label>נוצל עד כה (ידני) — פרסומים שכבר מומשו מחוץ למערכת</label>
-<input id="subUsedOffset" type="number" min="0" value="${c.used_offset != null ? c.used_offset : 0}" dir="ltr">
-<p class="muted" style="font-size:.76rem;margin-top:2px">נספר בנוסף למודעות שכבר קושרו לעסקה במערכת.</p></div>
+<input id="subUsedOffset" type="number" min="0" value="${c.used_offset != null ? c.used_offset : 0}" dir="ltr" ${profile.role === 'admin' ? '' : 'disabled title="רק מנהל מאשר פרסומים מלפני החוזה"'}>
+<p class="muted" style="font-size:.76rem;margin-top:2px">נספר בנוסף למודעות שכבר קושרו לעסקה במערכת.${profile.role === 'admin' ? ' שינוי כאן = אישור שלך שהפרסומים האלה נכנסים לחוזה.' : ' רק מנהל יכול לאשר ולשנות.'}</p></div>
 <div class="grid2">
 <div class="field"><label>📅 תאריך סגירת עסקה</label><input id="subClosed" type="date" value="${c.closed_date || today()}">
 <p class="muted" style="font-size:.74rem;margin-top:2px">היום שבו נסגרה העסקה — לפיו נספרת הצמיחה החודשית.</p></div>
@@ -137,6 +137,10 @@ cadence: cad,
 selected_dates: dates,
 used_offset: Math.max(0, Number(document.getElementById('subUsedOffset') && document.getElementById('subUsedOffset').value) || 0),
 };
+// פרסומים מלפני החוזה נכנסים לחוזה רק באישור מנהל — משתמש אחר לא משנה את המספר
+let _offPrev = 0;
+if (id) { try { _offPrev = Number(((await db.from('contracts').select('used_offset').eq('id', id).limit(1)).data || [])[0]?.used_offset) || 0; } catch (e) { } }
+if (profile.role !== 'admin') rec.used_offset = _offPrev;
 if (!rec.customer_id || !rec.price_item_id || !rec.total_price) { toast('נא למלא לקוח, סוג מודעה ומחיר', true); return; }
 if (!rec.agent_id) { const cust = cache.customers.find(x => x.id === rec.customer_id); if (cust) rec.agent_id = cust.agent_id; }
 
@@ -155,6 +159,7 @@ toast(id ? 'נשמר' : 'החוזה נוצר');
 }
 if (res.error) { toast('שגיאה: ' + res.error.message, true); return; }
 const newId = id || (res.data && res.data.id);
+if (newId && (Number(rec.used_offset) || 0) !== _offPrev) { try { await addInteraction('customer', rec.customer_id, `אושרו ${rec.used_offset} פרסומים מלפני החוזה (היה ${_offPrev}) — נספרים בחוזה`); } catch (e) { } }
 // חיוב חודשי אוטומטי באשראי (card-recurring.js) — חדש: בסוף פותחים את מסך הכרטיס/הקישור
 let _crNew = false;
 try { if (typeof crContractBoxSave === 'function') _crNew = await crContractBoxSave(newId, rec.customer_id, 'חיוב חודשי — ' + (nameOf('priceList', rec.price_item_id) || 'חוזה')); } catch (e) { console.error('card-recurring', e); }
