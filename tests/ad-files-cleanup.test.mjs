@@ -9,7 +9,14 @@ const ts = readFileSync(new URL('../supabase/functions/ad-files-cleanup/index.ts
 const pick = (re) => { const m = ts.match(re); assert.ok(m, 'לא נמצא בקוד: ' + re); return m[0].replace(/^export /, ''); };
 const ctx = {};
 vm.createContext(ctx);
-vm.runInContext([pick(/export function days[\s\S]*?\n\}/), pick(/export function summarize[\s\S]*?\n\}/), 'this.days = days; this.summarize = summarize;'].join('\n'), ctx);
+vm.runInContext([pick(/export function days[\s\S]*?\n\}/), pick(/export function summarize[\s\S]*?\n\}/), pick(/export function monthlyDue[\s\S]*?\n\}/), 'this.days = days; this.summarize = summarize; this.monthlyDue = monthlyDue;'].join('\n'), ctx);
+
+// פעם בחודש: ה-1 לחודש, ואם הוא שבת — ה-2 (יום ראשון)
+assert.strictEqual(ctx.monthlyDue(1, 3), true);
+assert.strictEqual(ctx.monthlyDue(1, 6), false, 'לא בשבת');
+assert.strictEqual(ctx.monthlyDue(2, 0), true, 'ה-1 היה שבת → יום ראשון ה-2');
+assert.strictEqual(ctx.monthlyDue(2, 4), false, 'ה-2 רגיל — כבר רץ ב-1');
+assert.strictEqual(ctx.monthlyDue(15, 2), false);
 
 // הגדרה ריקה / 0 / שלילית / טקסט = כבוי
 assert.strictEqual(ctx.days(''), 0);
