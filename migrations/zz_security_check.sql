@@ -76,6 +76,12 @@ with checks as (
          pg_get_functiondef(to_regprocedure('public.audit_track()')) like '%signature_data%',
          '2026-09-08_audit_skip_sensitive.sql'
   where to_regprocedure('public.audit_track()') is not null
+
+  union all
+  -- 9. מחיקה אוטומטית של מידע ישן (חצי שנה בלי פעילות)
+  select 90, 'פונקציית מחיקת מידע ישן',
+         to_regprocedure('public.privacy_retention_purge(boolean)') is not null,
+         '2026-12-22_privacy_retention.sql'
 )
 select item, ok, case when ok then '' else fix end as fix
 from checks
