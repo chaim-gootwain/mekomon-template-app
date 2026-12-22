@@ -15,6 +15,7 @@ const VAT_PCT = 18; // מע"מ בישראל — לעדכון כאן אם ישת�
 let _contracts = [];
 
 let _ctUsed = {};
+let _ctUse = {}; // פירוק ניצול לכל חוזה (ctUsageBreakdown)
 let _ctFilter = 'active';
 let _ctView = (() => { try { return localStorage.getItem('contracts_view') || 'cards'; } catch (e) { return 'cards'; } })();
 
@@ -30,12 +31,21 @@ if (typeof pkgAutoLink === 'function') {
 // runAll — מעל 1000 שורות חוזים/מודעות המונים נחתכו ומדדי ניצול שיקרו
 _contracts = await runAll((f, t) => db.from('contracts').select('*').order('created_at', { ascending: false }).order('id').range(f, t));
 
-// חישוב ניצול לכל החוזים בשאילתה אחת — פשוט וקריא
-const ads = await runAll((f, t) => db.from('ads').select('contract_id,status').not('contract_id', 'is', null).order('id').range(f, t));
-_ctUsed = {};
-ads.forEach(a => {
-if (!['cancelled', 'rejected'].includes(a.status))
-_ctUsed[a.contract_id] = (_ctUsed[a.contract_id] || 0) + 1;
+// חישוב ניצול לכל החוזים: מה פורסם בפועל, מה שוריין לגיליון שעוד לא יצא,
+// ופרסומים שנוצלו לפני הזנת החוזה (used_offset) — אותו חישוב כמו בכרטיס הלקוח
+const ads = await runAll((f, t) => db.from('ads').select('contract_id,status,issue_id,page_number').not('contract_id', 'is', null).order('id').range(f, t));
+const _iss = await runAll((f, t) => db.from('issues').select('id,status,publish_date').order('id').range(f, t));
+const _issSt = {}, _issInfo = {};
+_iss.forEach(i => { _issSt[i.id] = i.status; _issInfo[i.id] = i; });
+// מודעות שפורסמו ולא שויכו לחוזה — לזיהוי פרסום מהחוזה שחויב בנפרד
+let _unl = [];
+try { _unl = await runAll((f, t) => db.from('ads').select('id,customer_id,issue_id,price,price_item_id,status,contract_id,deal_stage').is('contract_id', null).eq('status', 'published').order('id').range(f, t)); } catch (e) { }
+_ctUsed = {}; _ctUse = {};
+_contracts.forEach(c => {
+const u = ctUsageBreakdown(c, ads, _issSt);
+const _sus = c.active ? ctUnlinkedSuspects(c, _unl, _issInfo) : [];
+u.suspects = _sus.length; u.billedSuspects = _sus.filter(a => ['invoiced', 'paid'].includes(a.deal_stage)).length;
+_ctUse[c.id] = u; _ctUsed[c.id] = u.used;
 });
 _ctInjectCss();
 
@@ -101,9 +111,20 @@ function contractsDraw() {
     ? (_ctEnding(r) ? '<span class="pill red">אחרון!</span>' : r.skip_next ? '<span class="pill amber">מדלג שבוע</span>' : '<span class="pill green">פעיל</span>')
     : '<span class="pill">הסתיים</span>';
   const usage = r => {
-    const total = Number(r.total_inserts) || 0, used = _ctUsed[r.id] || 0;
-    return { total, used, left: Math.max(0, total - used), pct: total ? Math.min(100, Math.round(used / total * 100)) : 0 };
+    const b = _ctUse[r.id] || { total: Number(r.total_inserts) || 0, used: 0, published: 0, reserved: 0, stuck: 0, suspects: 0 };
+    const total = b.total, used = b.used;
+    return { ...b, total, used, left: Math.max(0, total - used), pct: total ? Math.min(100, Math.round(b.published / total * 100)) : 0 };
   };
+  // שורת פירוט: שוריין לגיליון הבא / לא סומן "פורסמה" / מודעות לא משויכות
+  const usageNote = u => [
+    u.reserved ? `${u.reserved} שוריינו לגיליון שעוד לא יצא` : '',
+    u.printedOnly ? `<span style="color:var(--warn)">⚠ ${u.printedOnly} הודפסו לפי אמת מול מודפס ולא סומנו "פורסמה"</span>` : '',
+    u.notPrinted ? `<span style="color:var(--warn)">⚠ ${u.notPrinted} לא הודפסו בגיליון שיצא — עדיין נספרות, לבטל אם לא יפורסמו</span>` : '',
+    u.suspects ? `<span style="color:var(--warn)">⚠ ${u.suspects} מודעות שפורסמו לא משויכות לחוזה</span>` : '',
+  ].filter(Boolean).join(' · ');
+  // מודעות שחויבו בנפרד ונראות חלק מהחוזה — נספרות רק אחרי אישור
+  const canLink = ['admin', 'sales'].includes(profile.role) && typeof pkgLinkBilledOpen === 'function';
+  const linkBtn = (r, u) => (canLink && r.active && u.billedSuspects && u.left) ? `<button class="btn btn-sm btn-ghost" style="font-size:.76rem;border:1px dashed #f59e0b;color:#92400e" onclick="event.stopPropagation(); pkgLinkBilledOpen(${r.id})" title="מודעות שפורסמו מתחילת החוזה וחויבו בנפרד — לאשר אם לספור אותן בחוזה">🔗 לספור בחוזה (${u.billedSuspects})</button>` : '';
   const perAd = r => money(Math.round((Number(r.total_price) || 0) / ((Number(r.total_inserts) || 1)) * 100) / 100);
   const empty = _contracts.length ? 'אין חוזים שמתאימים לסינון' : 'אין חוזים — צור חבילה ראשונה';
 
@@ -112,7 +133,7 @@ function contractsDraw() {
     renderTable(box, rows, [
       { h: 'לקוח', f: r => `<b>${esc(nameOf('customers', r.customer_id))}</b>` },
       { h: 'חבילה', f: r => esc(nameOf('priceList', r.price_item_id)) + ' × ' + r.total_inserts },
-      { h: 'נוצל', f: r => { const u = usage(r); return `<div style="min-width:110px">${u.used}/${u.total}<div class="progress" style="margin-top:4px"><div style="width:${u.pct}%"></div></div></div>`; } },
+      { h: 'פורסמו', f: r => { const u = usage(r); const n = usageNote(u); return `<div style="min-width:110px">${u.published}/${u.total}<div class="progress" style="margin-top:4px"><div style="width:${u.pct}%"></div></div>${n ? `<div class="muted" style="font-size:.74rem;margin-top:3px">${n}</div>` : ''}${linkBtn(r, u)}</div>`; } },
       { h: 'מחיר כולל', f: r => money(r.total_price) },
       { h: 'למודעה', f: perAd },
       { h: 'סוכן', f: r => esc(nameOf('agents', r.agent_id)) },
@@ -134,10 +155,12 @@ function contractsDraw() {
       </div>
       <div class="ct-pkg">${esc(nameOf('priceList', r.price_item_id) || 'חבילה')} · ${u.total} פרסומים</div>
       <div class="ct-use">
-        <div class="ct-use-n"><b>${u.used}</b><span>מתוך ${u.total} נוצלו</span></div>
+        <div class="ct-use-n"><b>${u.published}</b><span>מתוך ${u.total} פורסמו</span></div>
         <div class="ct-use-l">${r.active ? (u.left ? 'נותרו ' + u.left : 'נוצל במלואו') : ''}</div>
       </div>
       <div class="ct-prog"><div style="width:${u.pct}%"></div></div>
+      ${usageNote(u) ? `<div class="muted" style="font-size:.76rem;margin-top:-4px">${usageNote(u)}</div>` : ''}
+      ${linkBtn(r, u) ? `<div>${linkBtn(r, u)}</div>` : ''}
       <div class="ct-meta">
         <div><span>מחיר כולל</span><b>${money(r.total_price)}</b></div>
         <div><span>למודעה</span><b>${perAd(r)}</b></div>

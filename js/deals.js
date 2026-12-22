@@ -498,6 +498,46 @@ async function standingOrdersToggleAuto(on) {
    שהמונה "X מתוך Y" ירד גם על מודעות שלא נוצרו אוטומטית.
    ============================================================ */
 
+/* פירוק ניצול חוזה — מה פורסם בפועל מול מה ששוריין (בדיקת יתרות 22.12.2026).
+   used        = כל מודעה משויכת שלא בוטלה + used_offset (פרסומים שנוצלו לפני הזנת החוזה,
+                 כפי שסוכם עם הלקוח). זה המספר שחוסם יצירת מודעות מעבר לחבילה — לא משתנה.
+   published   = מודעות בסטטוס "פורסמה" + מודעות שאומתו כמודפסות + used_offset.
+   reserved    = מודעות משויכות בגיליון שעוד לא יצא.
+   printedOnly = בגיליון שיצא, משובצת בעמוד ולא סומנה "פורסמה" — לפי אמת מול מודפס הודפסה.
+   notPrinted  = בגיליון שיצא, בלי עמוד — לפי אמת מול מודפס לא הודפסה (אם הגיליון אומת),
+                 או שלא שובצה. נספרת ב-used עד שמבטלים אותה.
+   issues: { issue_id: {status, issue_number} } (או { issue_id: status }) */
+function ctUsageBreakdown(ct, ads, issues) {
+  const off = Number(ct.used_offset) || 0, total = Number(ct.total_inserts) || 0;
+  let live = 0, pub = 0, res = 0, printedOnly = 0, notPrinted = 0;
+  for (const a of ads || []) {
+    if (Number(a.contract_id) !== Number(ct.id) || ['cancelled', 'rejected'].includes(a.status)) continue;
+    live++;
+    const iss = (issues || {})[a.issue_id];
+    const st = iss && typeof iss === 'object' ? iss.status : iss;
+    const out = ['published', 'closed'].includes(st);
+    if (a.status === 'published') pub++;
+    else if (out && Number(a.page_number) > 0) printedOnly++;
+    else if (out) notPrinted++;
+    else res++;
+  }
+  const used = live + off;
+  return { total, used, published: pub + printedOnly + off, reserved: res, printedOnly, notPrinted, stuck: printedOnly + notPrinted, offset: off, left: Math.max(0, total - used) };
+}
+
+/* מודעות שפורסמו ללקוח מתחילת החוזה ולא שויכו לשום חוזה, באותו גודל או במחיר המודעה בחוזה —
+   כנראה פרסום מהחוזה שחויב בנפרד, ולכן השיוך האוטומטי דילג עליו. לבדיקה ושיוך ידני. */
+function ctUnlinkedSuspects(ct, unlinkedAds, issueInfo) {
+  const per = Number(ct.total_inserts) ? Number(ct.total_price) / Number(ct.total_inserts) : 0;
+  const from = String(ct.start_date || ct.created_at || '').slice(0, 10);
+  return (unlinkedAds || []).filter(a => {
+    if (a.contract_id || a.customer_id !== ct.customer_id || a.status !== 'published') return false;
+    const iss = (issueInfo || {})[a.issue_id];
+    if (!iss || String(iss.publish_date || '') < from) return false;
+    return (ct.price_item_id && a.price_item_id === ct.price_item_id) || (per > 0 && Math.abs((Number(a.price) || 0) - per) < 1);
+  });
+}
+
 /* חבילות פעילות עם יתרת ניצול ללקוח: [{ct, used, total, left}] */
 async function packagesWithRemaining(customerId) {
   let contracts = [];
@@ -644,6 +684,61 @@ async function pkgLinkExistingSave(contractId, customerId) {
   await pkgMarkPrepaidAds(contractId, ids);
   document.getElementById('pkgLinkOv')?.remove();
   toast(`✓ ${ids.length} מודעות שויכו לחבילה`);
+  if (typeof openCustomerCard === 'function') openCustomerCard(customerId);
+}
+
+/* מודעות שפורסמו מתחילת החוזה, באותו גודל או במחיר המודעה בחוזה, שכבר חויבו בנפרד —
+   השיוך האוטומטי מדלג עליהן (כדי לא לחייב פעמיים), ולכן הן לא נספרות בניצול.
+   כאן הן מוצגות לאישור: רק מה שמסמנים ומאשרים משויך לחוזה ונספר בו.
+   השיוך משנה רק את contract_id — לא את המחיר, לא את שלב החיוב ולא את החשבונית. */
+async function _pkgBilledSuspects(ct) {
+  const ads = (await run(db.from('ads').select('id,title,customer_id,issue_id,status,price,discount,price_item_id,contract_id,deal_stage')
+    .eq('customer_id', ct.customer_id).is('contract_id', null).eq('status', 'published')))
+    .filter(a => ['invoiced', 'paid'].includes(a.deal_stage));
+  if (!ads.length) return [];
+  const ids = [...new Set(ads.map(a => a.issue_id).filter(Boolean))];
+  const info = {};
+  if (ids.length) ((await db.from('issues').select('id,issue_number,publish_date,status').in('id', ids)).data || []).forEach(i => { info[i.id] = i; });
+  return ctUnlinkedSuspects(ct, ads, info).map(a => ({ ...a, _iss: info[a.issue_id] }));
+}
+async function pkgLinkBilledOpen(contractId) {
+  const ct = (await run(db.from('contracts').select('*').eq('id', contractId).limit(1)))[0];
+  if (!ct) { toast('החוזה לא נמצא', true); return; }
+  const used = ((await db.from('ads').select('id', { count: 'exact', head: true }).eq('contract_id', ct.id)
+    .not('status', 'in', '("cancelled","rejected")')).count || 0) + (Number(ct.used_offset) || 0);
+  const left = Math.max(0, (Number(ct.total_inserts) || 0) - used);
+  if (!left) { toast('החוזה כבר נוצל במלואו', true); return; }
+  const ads = await _pkgBilledSuspects(ct);
+  if (!ads.length) { toast('אין מודעות שחויבו בנפרד שנראות חלק מהחוזה'); return; }
+  document.getElementById('pkgLinkOv')?.remove();
+  const ov = document.createElement('div');
+  ov.id = 'pkgLinkOv';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:10000;padding:16px';
+  ov.addEventListener('click', e => { if (e.target === ov) ov.remove(); });
+  ov.innerHTML = `<div style="background:var(--card,#fff);border-radius:14px;padding:18px;max-width:480px;width:100%;direction:rtl;max-height:85vh;overflow:auto">
+    <h3 style="margin:0 0 4px">🔗 לספור בחוזה מודעות שחויבו בנפרד</h3>
+    <p class="muted" style="font-size:.85rem;margin:0 0 6px">${esc(nameOf('customers', ct.customer_id) || '')} · ${esc(nameOf('priceList', ct.price_item_id) || 'חוזה')} × ${ct.total_inserts} · נותרו <b>${left}</b>.</p>
+    <p style="font-size:.82rem;margin:0 0 10px;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:6px 9px">המודעות האלה פורסמו מתחילת החוזה וכבר חויבו בנפרד. סמן/י רק את אלה שהן חלק מהחוזה. השיוך סופר אותן בחוזה ולא משנה את החיוב או את החשבונית.</p>
+    <div style="display:flex;flex-direction:column;gap:6px">${ads.map(a => `<label style="display:flex;gap:8px;align-items:center;padding:8px 10px;border:1px solid var(--line,#e5e7eb);border-radius:9px;cursor:pointer">
+      <input type="checkbox" class="pkgLinkCb" value="${a.id}" style="width:auto" onchange="_pkgLinkLimit(${left})">
+      <span style="flex:1"><b>${esc(a.title || 'מודעה')}</b><span class="muted" style="font-size:.8rem"> · ${a._iss ? 'גיליון ' + a._iss.issue_number : ''} · ${a.deal_stage === 'paid' ? 'שולמה' : 'חויבה'}</span></span>
+      <span style="font-size:.85rem">${money(Math.max(0, (Number(a.price) || 0) - (Number(a.discount) || 0)))}</span></label>`).join('')}</div>
+    <div class="m-actions" style="margin-top:14px">
+      <button class="btn" onclick="pkgLinkBilledSave(${ct.id}, ${ct.customer_id})">אשר וספור בחוזה</button>
+      <button class="btn btn-ghost" onclick="document.getElementById('pkgLinkOv').remove()">ביטול</button>
+    </div></div>`;
+  document.body.appendChild(ov);
+}
+async function pkgLinkBilledSave(contractId, customerId) {
+  const ids = [...document.querySelectorAll('.pkgLinkCb:checked')].map(c => Number(c.value));
+  if (!ids.length) { toast('לא נבחרו מודעות', true); return; }
+  // רק contract_id — שלב החיוב והסכום נשארים כמו שהם (המודעה כבר חויבה)
+  await run(db.from('ads').update({ contract_id: contractId }).in('id', ids).is('contract_id', null));
+  try { await db.from('charges').update({ contract_id: contractId }).in('ad_id', ids).is('contract_id', null); } catch (e) { }
+  for (const id of ids) { try { await addInteraction('ad', id, 'נספרה בחוזה באישור (חויבה בנפרד — החיוב לא השתנה)'); } catch (e) { } }
+  document.getElementById('pkgLinkOv')?.remove();
+  toast(`✓ ${ids.length} מודעות נספרו בחוזה`);
+  if (typeof currentPage !== 'undefined' && currentPage === 'contracts' && typeof openPage === 'function') { openPage('contracts'); return; }
   if (typeof openCustomerCard === 'function') openCustomerCard(customerId);
 }
 
