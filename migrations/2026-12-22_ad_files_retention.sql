@@ -6,8 +6,9 @@
 --   1. קבצי מודעות (ad_files) שכל המודעות שמשתמשות בהם פורסמו בגיליון
 --      שתאריך החלוקה שלו עבר לפני יותר מ-N ימים.
 --   2. (בנפרד) "מפרסמים פוטנציאליים": כל מפרסם שנכנס לרשימה לפני יותר מ-M
---      ימים נמחק לגמרי, עם צילום המודעה שלו. מפרסם שכבר הועבר ללידים נמחק
---      מהרשימה מיד (הליד עצמו נשאר). צילומים יתומים ישנים נמחקים גם הם.
+--      ימים נמחק לגמרי, עם צילום המודעה שלו. מפרסם שכבר הועבר ללידים, או
+--      שהמערכת סיננה (אזור רחוק, בלי פרטי קשר וכו'), נמחק מיד (הליד עצמו
+--      נשאר). צילומים יתומים ישנים נמחקים גם הם.
 --
 -- מה לעולם לא נמחק:
 --   • קובץ של מודעה קבועה (recurring_ads.storage_path).
@@ -86,7 +87,7 @@ as $$
     and (
       exists (select 1 from public.prospects p
               where p.image_path = o.name
-                and (p.status = 'converted' or p.created_at < now() - make_interval(days => p_prospect_days)))
+                and (p.status in ('converted', 'filtered') or p.created_at < now() - make_interval(days => p_prospect_days)))
       or (o.created_at < now() - make_interval(days => p_prospect_days)
           and not exists (select 1 from public.prospects p where p.image_path = o.name))
     )
@@ -95,7 +96,7 @@ as $$
   select 'prospect_row'::text, p.id::text, 0::bigint
   from public.prospects p
   where coalesce(p_prospect_days, 0) > 0
-    and (p.status = 'converted' or p.created_at < now() - make_interval(days => p_prospect_days))
+    and (p.status in ('converted', 'filtered') or p.created_at < now() - make_interval(days => p_prospect_days))
 $$;
 
 -- רק פונקציית השרת (service role) קוראת לרשימה — לא דפדפן, לא anon

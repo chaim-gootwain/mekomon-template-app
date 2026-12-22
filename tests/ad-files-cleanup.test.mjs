@@ -57,5 +57,8 @@ assert.ok(/const clips = \[\];/.test(fetchFn));
 const ps = readFileSync(new URL('../js/prospects.js', import.meta.url), 'utf8');
 assert.ok(/from\('prospects'\)\.delete\(\)\.eq\('id', id\)/.test(ps));
 assert.ok(!/id: 'converted'/.test(ps), 'לשונית "הועברו ללידים" הוסרה');
+assert.ok(!/id: 'filtered'/.test(ps), 'לשונית "סוננו" הוסרה');
+assert.ok(/if \(status === 'filtered'\) \{ s\.stats\.filtered\+\+; return; \}/.test(ps), 'מפרסם מסונן לא נשמר');
+assert.ok(/p\.status in \('converted', 'filtered'\)/.test(sql), 'מסוננים ומועברים נמחקים מיד');
 
 console.log('ad-files-cleanup: all tests passed');

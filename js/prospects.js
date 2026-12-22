@@ -9,7 +9,7 @@
        לקוח פעיל / ליד קיים → לא נכנס לרשימה (מוצג בסיכום).
        לקוח בעבר (crm_status=past או בלי מודעה 180 יום) → נכנס עם תגית "להחזיר".
      • מפרסם שכבר ברשימה → מצטבר (appearances, sources, הגודל הגדול).
-     • אזור רחוק / תוכן לא מתאים → status=filtered (לשונית "סוננו", ניתן להחזיר).
+     • אזור רחוק / תוכן לא מתאים / בלי פרטי קשר → מסונן ולא נשמר (נספר בסיכום).
      • צילום המודעה נחתך מהעמוד ונשמר ב-ad-files/prospects/.
    "העבר ללידים" פותח טופס ליד ממולא → ליד רגיל, והמפרסם והצילום שלו
    נמחקים מהרשימה (הוא כבר בלידים; הסריקה הבאה מזהה אותו כליד קיים).
@@ -32,7 +32,6 @@ const PS_FIT = { local: 'מקומי', serves_area: 'משרת את האזור', o
 const PS_TABS = [
   { id: 'new', t: 'לטיפול' },
   { id: 'winback', t: 'לקוחות עבר — להחזיר' },
-  { id: 'filtered', t: 'סוננו' },
   { id: 'rejected', t: 'לא רלוונטי' },
 ];
 
@@ -402,6 +401,9 @@ async function psHandleAd(ad, pageNum, jobs) {
   else if (ad.content_ok === false) { status = 'filtered'; reason = 'תוכן לא מתאים' + (ad.content_reason ? ': ' + ad.content_reason : ''); }
   else if (ad.region_fit === 'far' && !ad.is_online) { status = 'filtered'; reason = 'עסק מאזור רחוק' + (ad.location ? ' (' + ad.location + ')' : ''); }
 
+  // מפרסם שהמערכת סיננה לא נשמר — הסריקה הבאה תסנן אותו שוב (חיים, 22.12.2026)
+  if (status === 'filtered') { s.stats.filtered++; return; }
+
   const rec = {
     name: ad.business_name, name_key: nKey || null,
     phone: ad.phone, phone_key: phKeys[0] || null, phone2: ad.phone2,
@@ -416,8 +418,7 @@ async function psHandleAd(ad, pageNum, jobs) {
   const saved = await run(db.from('prospects').insert(rec).select('id,name,name_key,phone_key,size_rank,best_size,appearances,sources,image_path,status').single(), 'שגיאה בשמירת מפרסם');
   psIndexPro(ix, saved);
   if (ad.bbox) jobs.push({ id: saved.id, bbox: ad.bbox });
-  if (status === 'filtered') s.stats.filtered++;
-  else { s.stats.added++; if (winback) s.stats.winback++; }
+  s.stats.added++; if (winback) s.stats.winback++;
 }
 function psNoteExisting(label) {
   const arr = _psScan.stats.existing;
