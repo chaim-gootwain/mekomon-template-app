@@ -220,8 +220,7 @@ ${_repData.map(r => `<tr><td><b>${r[0]}</b></td><td>${r[1]}</td><td>${r[2]}</td>
 
 /* ---------- היסטוריית לקוח + גזירים ---------- */
 // כל הפרסומים/חיובים/תשלומים של לקוח, עם סינון טווח גיליונות, צפייה
-// בקובץ הגזיר של כל מודעה (העיצוב האחרון; אם אין — חומר הגלם) והורדת
-// כל הגזירים כקובץ ZIP אחד. קריאה בלבד — שום דבר לא משתנה במסד.
+// בגזיר של כל מודעה מתוך הגיליון שהודפס והורדת כל הגזירים כקובץ ZIP אחד. קריאה בלבד — שום דבר לא משתנה במסד.
 let _custIssues = []; // כל הגיליונות (המטמון מחזיק רק 30 אחרונים)
 
 async function report_customer() {
@@ -244,8 +243,8 @@ let _custClips = []; // הגזירים של הדוח האחרון — להורד
 let _custClipsName = '';
 
 /* שליפת הפרסומים + קובץ הגזיר פר מודעה — לדוח "היסטוריית לקוח".
-   מודעה בלי קובץ ב-ad_files אבל עם מספר עמוד ו-PDF שהועלה לגיליון —
-   הגזיר נחתך מה-PDF של הגיליון (proofOf, עם _apBuild של ad-proof.js). */
+   הגזיר נחתך תמיד מה-PDF של הגיליון (proofOf, עם _apBuild של ad-proof.js).
+   מודעה בלי מספר עמוד או בגיליון בלי PDF בארכיון — אין לה גזיר. */
 async function custPubsFetch(id, fromIss, toIss) {
 // תמיד מרעננים — PDF שהועלה לגיליון אחרי טעינת הדף חייב להיראות מיד
 // (אחרת הצ'אט מציג "אין גזיר" על גיליון שה-PDF שלו כבר קיים)
@@ -261,17 +260,11 @@ const n = issNum[a.issue_id];
 if (n == null) return false; // בסינון טווח — רק מודעות ששובצו לגיליון
 return (!fromIss || n >= fromIss) && (!toIss || n <= toIss);
 });
-// קובץ הגזיר פר מודעה: העיצוב (design) העדכני; אם אין — חומר הגלם העדכני
-const files = ads.length ? await runAllIn((f, t) => db.from('ad_files').select('ad_id,storage_path,file_name,kind,created_at').order('id').range(f, t), 'ad_id', ads.map(a => a.id)) : [];
+// הגזיר נלקח תמיד מהגיליון שהודפס, לא מהקובץ שהלקוח שלח (בקשת חיים, 22.12.2026):
+// קבצי מודעות ישנים נמחקים אוטומטית (ad-files-cleanup), וארכיון הגיליונות נשאר.
 const clipOf = {};
-files.forEach(f => {
-const cur = clipOf[f.ad_id];
-if (!cur || (f.kind === 'design' && cur.kind !== 'design')
-|| ((f.kind === 'design') === (cur.kind === 'design') && String(f.created_at) > String(cur.created_at))) clipOf[f.ad_id] = f;
-});
 // הגזיר הוא העמוד מתוך ה-PDF של הגיליון — עם המסגרת של העיתון (לוגו, מספר עמוד,
-// פס תחתון), כמו שהתפרסם. קובץ המודעה עצמו (העיצוב בלבד) — רק כשלגיליון אין PDF
-// בארכיון או שלמודעה אין עמוד.
+// פס תחתון), כמו שהתפרסם.
 const proofOf = {}, proofIssues = new Set();
 if (typeof _apBuild === 'function') ads.forEach(a => {
 if (!a.page_number || !a.issue_id || !issPdf[a.issue_id]) return;
@@ -279,7 +272,7 @@ if (['cancelled', 'rejected'].includes(a.status)) return;
 proofOf[a.id] = true;
 proofIssues.add(a.issue_id);
 });
-const clips = ads.filter(a => clipOf[a.id] && !proofOf[a.id]).map(a => ({ ad: a, file: clipOf[a.id], issue: issNum[a.issue_id] }));
+const clips = [];
 // גזיר-גיליון אחד פר גיליון — _apBuild חותך את כל עמודי הלקוח בגיליון יחד
 proofIssues.forEach(iid => clips.push({ proofIssueId: iid, customerId: id, issue: issNum[iid] }));
 clips.sort((a, b) => (b.issue || 0) - (a.issue || 0));
@@ -314,7 +307,7 @@ ${_custClips.length ? `<div style="margin-bottom:10px"><button class="btn btn-sm
 <table class="data"><thead><tr><th>תאריך</th><th>מודעה</th><th>גיליון</th><th>סכום</th><th>סטטוס</th><th>גזיר</th></tr></thead><tbody>
 ${ads.map(a => `<tr><td>${heDate(a.created_at)}</td><td>${esc(a.title)}</td>
 <td>${issNum[a.issue_id] != null ? 'גיליון ' + issNum[a.issue_id] : ''}</td><td>${money(a.price - a.discount)}</td><td>${pill('ad', a.status)}</td>
-<td>${proofOf[a.id] ? `<button class="btn btn-sm btn-ghost" onclick="adProofOpen(${a.issue_id}, ${a.customer_id})">🗞️ מהגיליון</button>` : ''}${clipOf[a.id] ? `<button class="btn btn-sm btn-ghost" onclick="adFileOpen('${escJs(clipOf[a.id].storage_path)}')">📎 ${clipOf[a.id].kind === 'design' ? 'עיצוב' : 'חומר גלם'}</button>` : ''}${!proofOf[a.id] && !clipOf[a.id] ? '—' : ''}</td></tr>`).join('')
+<td>${proofOf[a.id] ? `<button class="btn btn-sm btn-ghost" onclick="adProofOpen(${a.issue_id}, ${a.customer_id})">🗞️ מהגיליון</button>` : ''}${!proofOf[a.id] ? '—' : ''}</td></tr>`).join('')
 || `<tr><td colspan="6">אין מודעות${ranged ? ' בטווח הגיליונות שנבחר' : ''}</td></tr>`}
 </tbody></table>`;
 }

@@ -79,3 +79,7 @@ verify_jwt = false
 [functions.weekly-reminders]
 # קריאת cron — מאמתת בעצמה דרך CRON_SECRET (או מנהל מחובר), לא דרך JWT
 verify_jwt = false
+
+[functions.ad-files-cleanup]
+# קריאת cron — מאמתת בעצמה דרך CRON_SECRET (או מנהל מחובר), לא דרך JWT
+verify_jwt = false
