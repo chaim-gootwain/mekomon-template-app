@@ -498,6 +498,42 @@ async function standingOrdersToggleAuto(on) {
    שהמונה "X מתוך Y" ירד גם על מודעות שלא נוצרו אוטומטית.
    ============================================================ */
 
+/* פירוק ניצול חוזה — מה פורסם בפועל מול מה ששוריין (בדיקת יתרות 22.12.2026).
+   used      = כל מודעה משויכת שלא בוטלה + used_offset (פרסומים שנוצלו לפני הזנת החוזה).
+               זה המספר שחוסם יצירת מודעות מעבר לחבילה — לא משתנה.
+   published = מודעות בסטטוס "פורסמה" + used_offset.
+   reserved  = מודעות משויכות בגיליון שעוד לא יצא.
+   stuck     = מודעות משויכות בגיליון שכבר יצא שלא סומנו "פורסמה" (שובצה/אושרה) —
+               נספרות ב-used אבל לא בפורסמו, ולכן מוצגות לבדיקה.
+   issueStatus: { issue_id: status } */
+function ctUsageBreakdown(ct, ads, issueStatus) {
+  const off = Number(ct.used_offset) || 0, total = Number(ct.total_inserts) || 0;
+  let live = 0, pub = 0, res = 0, stuck = 0;
+  for (const a of ads || []) {
+    if (Number(a.contract_id) !== Number(ct.id) || ['cancelled', 'rejected'].includes(a.status)) continue;
+    live++;
+    const out = ['published', 'closed'].includes((issueStatus || {})[a.issue_id]);
+    if (a.status === 'published') pub++;
+    else if (out) stuck++;
+    else res++;
+  }
+  const used = live + off;
+  return { total, used, published: pub + off, reserved: res, stuck, offset: off, left: Math.max(0, total - used) };
+}
+
+/* מודעות שפורסמו ללקוח מתחילת החוזה ולא שויכו לשום חוזה, באותו גודל או במחיר המודעה בחוזה —
+   כנראה פרסום מהחוזה שחויב בנפרד, ולכן השיוך האוטומטי דילג עליו. לבדיקה ושיוך ידני. */
+function ctUnlinkedSuspects(ct, unlinkedAds, issueInfo) {
+  const per = Number(ct.total_inserts) ? Number(ct.total_price) / Number(ct.total_inserts) : 0;
+  const from = String(ct.start_date || ct.created_at || '').slice(0, 10);
+  return (unlinkedAds || []).filter(a => {
+    if (a.contract_id || a.customer_id !== ct.customer_id || a.status !== 'published') return false;
+    const iss = (issueInfo || {})[a.issue_id];
+    if (!iss || String(iss.publish_date || '') < from) return false;
+    return (ct.price_item_id && a.price_item_id === ct.price_item_id) || (per > 0 && Math.abs((Number(a.price) || 0) - per) < 1);
+  });
+}
+
 /* חבילות פעילות עם יתרת ניצול ללקוח: [{ct, used, total, left}] */
 async function packagesWithRemaining(customerId) {
   let contracts = [];

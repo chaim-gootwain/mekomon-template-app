@@ -488,13 +488,17 @@ for (const ct of contracts) {
 
 // ניצול חוזים — שאילתה קטנה לכל חוזה (קריא ופשוט לדיבוג)
 for (const ct of contracts) {
-const { count } = await db.from('ads').select('id', { count: 'exact', head: true })
-.eq('contract_id', ct.id).not('status', 'in', '("cancelled","rejected")');
+const _rows = (await db.from('ads').select('contract_id,status,issue_id').eq('contract_id', ct.id)).data || [];
+const _issIds = [...new Set(_rows.map(a => a.issue_id).filter(Boolean))];
+const _issSt = {};
+if (_issIds.length) { try { ((await db.from('issues').select('id,status').in('id', _issIds)).data || []).forEach(i => { _issSt[i.id] = i.status; }); } catch (e) { } }
+const _b = ctUsageBreakdown(ct, _rows, _issSt);
 const cel = document.getElementById('ctUsed' + ct.id);
 if (cel) {
-const _used = (count || 0) + (Number(ct.used_offset) || 0), _tot = ct.total_inserts || 0;
+const _used = _b.used, _tot = ct.total_inserts || 0;
 const _done = _tot && _used >= _tot;
-cel.innerHTML = `${_used} מתוך ${_tot}` + (_done ? ` <span class="pill red" style="cursor:pointer" title="העסקה נוצלה — לחדש" onclick="if(window.contractEdit)contractEdit(${ct.id})">⚠ לחדש</span>` : (_tot && _used === _tot - 1 ? ' <span class="pill amber">נשאר 1</span>' : ''));
+const _note = [_b.reserved ? `${_b.reserved} שוריינו` : '', _b.stuck ? `⚠ ${_b.stuck} לא סומנו "פורסמה"` : ''].filter(Boolean).join(' · ');
+cel.innerHTML = `${_b.published} פורסמו מתוך ${_tot}` + (_note ? `<div class="muted" style="font-size:.74rem">${_note}</div>` : '') + (_done ? ` <span class="pill red" style="cursor:pointer" title="העסקה נוצלה — לחדש" onclick="if(window.contractEdit)contractEdit(${ct.id})">⚠ לחדש</span>` : (_tot && _used === _tot - 1 ? ' <span class="pill amber">נשאר 1</span>' : ''));
 // מודעות של הלקוח שלא שויכו לשום חבילה (למשל הוזנו לפני שהחבילה נוצרה) — הצעה לשייך
 if (ct.active && !_done && typeof pkgLinkExistingOpen === 'function' && ['admin', 'sales'].includes(profile.role)) {
   try {
