@@ -14,7 +14,8 @@
 -- 1. leads.agent_assigned_at + טריגר — מתי הליד שויך לסוכן הנוכחי
 --    (כדי שליד שזה עתה נתפס לא ישתחרר מיד).
 -- 2. lead_release_candidates() — רשימת הלידים שיצאו מהשיוך (לתצוגה מקדימה).
--- 3. lead_release_stale() — מבצע את השחרור. רץ כל לילה (pg_cron) רק אם
+-- 3. lead_release_stale() — מבצע את השחרור. רץ פעם בחודש (pg_cron, ראו
+--    2026-12-22_lead_release_monthly.sql) רק אם
 --    settings.lead_release_enabled = '1'.
 -- 4. הגדרות: lead_release_enabled ('0' — כבוי עד שמפעילים),
 --    lead_release_days ('60'), lead_keep_advertiser_days ('120').
@@ -158,8 +159,8 @@ begin
     null; -- הג'וב עוד לא קיים — זה בסדר
   end;
 
-  perform cron.schedule('lead-release-daily', '30 3 * * *', 'select public.lead_release_stale();');
-  raise notice 'תוזמן ג''וב: lead-release-daily (כל לילה).';
+  -- מאז 22.12.2026 התזמון חודשי — בקובץ 2026-12-22_lead_release_monthly.sql
+  raise notice 'התזמון נקבע ב-2026-12-22_lead_release_monthly.sql (פעם בחודש).';
 exception when others then
   raise notice 'תזמון pg_cron נכשל (%). חלופה: Dashboard → Integrations → Cron.', sqlerrm;
 end $mig$;
