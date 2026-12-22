@@ -8,7 +8,9 @@
 --   2. (בנפרד) "מפרסמים פוטנציאליים": כל מפרסם שנכנס לרשימה לפני יותר מ-M
 --      ימים נמחק לגמרי, עם צילום המודעה שלו. מפרסם שכבר הועבר ללידים, או
 --      שהמערכת סיננה (אזור רחוק, בלי פרטי קשר וכו'), נמחק מיד (הליד עצמו
---      נשאר). צילומים יתומים ישנים נמחקים גם הם.
+--      נשאר). מפרסם שסומן "לא רלוונטי" נשאר כרשומה קטנה (שם, טלפון, תחום) בלי
+--      הצילום, כדי שהסריקה הבאה לא תחזיר אותו וכדי שהמערכת תלמד ממנו.
+--      צילומים יתומים ישנים נמחקים גם הם.
 --
 -- מה לעולם לא נמחק:
 --   • קובץ של מודעה קבועה (recurring_ads.storage_path).
@@ -25,12 +27,15 @@
 -- הגדרות (settings), כבויות כברירת מחדל:
 --   ad_files_retention_days         ימים אחרי החלוקה (ריק / 0 = כבוי)
 --   prospects_retention_days        ימים מהכניסה לרשימה (ריק / 0 = כבוי)
+--   prospect_exclude_fields         תחומים נוספים לסינון בסריקה (שורה לכל תחום)
+--   prospect_keep_fields            תחומים שלא לסנן גם אם סומנו לא רלוונטי
 --
 -- בטוח להרצה חוזרת (idempotent). לא מוחק כלום בעצמו.
 -- ------------------------------------------------------------------------------
 
 insert into public.settings (key, value)
-values ('ad_files_retention_days', ''), ('prospects_retention_days', '')
+values ('ad_files_retention_days', ''), ('prospects_retention_days', ''),
+       ('prospect_exclude_fields', ''), ('prospect_keep_fields', '')
 on conflict (key) do nothing;
 
 create or replace function public.ad_files_retention_candidates(p_ad_days int, p_prospect_days int)
@@ -87,7 +92,7 @@ as $$
     and (
       exists (select 1 from public.prospects p
               where p.image_path = o.name
-                and (p.status in ('converted', 'filtered') or p.created_at < now() - make_interval(days => p_prospect_days)))
+                and (p.status in ('converted', 'filtered', 'rejected') or p.created_at < now() - make_interval(days => p_prospect_days)))
       or (o.created_at < now() - make_interval(days => p_prospect_days)
           and not exists (select 1 from public.prospects p where p.image_path = o.name))
     )
@@ -96,6 +101,7 @@ as $$
   select 'prospect_row'::text, p.id::text, 0::bigint
   from public.prospects p
   where coalesce(p_prospect_days, 0) > 0
+    and p.status <> 'rejected'   -- "לא רלוונטי" נשאר כרשומה קטנה בלי צילום, כדי שלא יחזור בסריקה
     and (p.status in ('converted', 'filtered') or p.created_at < now() - make_interval(days => p_prospect_days))
 $$;
 

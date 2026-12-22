@@ -61,4 +61,29 @@ assert.ok(!/id: 'filtered'/.test(ps), 'לשונית "סוננו" הוסרה');
 assert.ok(/if \(status === 'filtered'\) \{ s\.stats\.filtered\+\+; return; \}/.test(ps), 'מפרסם מסונן לא נשמר');
 assert.ok(/p\.status in \('converted', 'filtered'\)/.test(sql), 'מסוננים ומועברים נמחקים מיד');
 
+// "לא רלוונטי" נשאר כרשומה בלי צילום
+assert.ok(/p\.status <> 'rejected'/.test(sql), 'שורת לא רלוונטי לא נמחקת');
+assert.ok(/'converted', 'filtered', 'rejected'\) or p\.created_at/.test(sql), 'הצילום של לא רלוונטי נמחק');
+assert.ok(/update\(\{ image_path: null \}\)/.test(ts), 'מנקים את הקישור לצילום שנמחק');
+
+// סינון מהודק: לוח/קטנות, ותחומים שנלמדו מ"לא רלוונטי"
+assert.ok(/ad\.size === 'classified' \|\| ad\.size === 'small'/.test(ps));
+const pick2 = (re) => { const m = ps.match(re); assert.ok(m, 'לא נמצא: ' + re); return m[0]; };
+const c2 = {}; vm.createContext(c2);
+vm.runInContext([pick2(/function psFieldKey[^\n]+/), pick2(/function psLines[^\n]+/), pick2(/const PS_LEARN_MIN = \d+;/), pick2(/function psExcludeFields[\s\S]*?\n\}/), 'this.f = psExcludeFields; this.k = psFieldKey;'].join('\n'), c2);
+const rows = [
+  ...Array(3).fill({ status: 'rejected', field: 'תיווך נדל"ן' }),
+  ...Array(2).fill({ status: 'rejected', field: 'הובלות' }),
+  ...Array(5).fill({ status: 'converted', field: 'רהיטים' }),
+  ...Array(3).fill({ status: 'rejected', field: 'גיוס עובדים' }),
+];
+let ex = c2.f(rows, {});
+assert.deepStrictEqual([...ex.learned].sort(), [c2.k('גיוס עובדים'), c2.k('תיווך נדל"ן')].sort());
+ex = c2.f(rows, { prospect_exclude_fields: 'הובלות\nדרושים', prospect_keep_fields: 'גיוס עובדים' });
+assert.ok(ex.list.includes('הובלות') && ex.list.includes('דרושים'));
+assert.ok(!ex.list.includes('גיוס עובדים'), 'רשימת "לא לסנן" גוברת על הלמידה');
+const ea = readFileSync(new URL('../supabase/functions/extract-advertisers/index.ts', import.meta.url), 'utf8');
+assert.ok(/buildSystem\(paperName, region, contentRules, excludeFields\)/.test(ea));
+assert.ok(/נותן שירות מקומי[^\n]*far/.test(ea), 'נותן שירות בלי מיקום נחשב רחוק');
+
 console.log('ad-files-cleanup: all tests passed');

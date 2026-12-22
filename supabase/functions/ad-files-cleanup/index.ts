@@ -7,6 +7,7 @@
 //     (settings.ad_files_retention_days). שורת ad_files של הקובץ נמחקת גם היא.
 //   • מפרסמים פוטנציאליים שנכנסו לרשימה לפני יותר מ-M ימים, שכבר הועברו
 //     ללידים, או שהמערכת סיננה (settings.prospects_retention_days) — השורה והצילום. הליד נשאר.
+//     מפרסם שסומן "לא רלוונטי" נשאר כרשומה קטנה, ורק הצילום שלו נמחק.
 // לא נמחקים: מודעות קבועות, מודעות שעוד לא פורסמו או מ-N הימים האחרונים,
 // ארכיון הגיליונות (ממנו נחתך הגזיר), תמונות מודעות לוח.
 //
@@ -118,7 +119,13 @@ Deno.serve(async (req) => {
       const { data, error } = await svc.from('ad_files').delete().in('storage_path', part).select('id');
       if (error) errors.push(error.message); else adRows += (data || []).length;
     }
-    // 3. מפרסמים פוטנציאליים (הליד שנוצר מהם לא נוגעים בו)
+    // 3. "לא רלוונטי" נשאר בלי צילום — מנקים את הקישור לצילום שנמחק
+    const proImgs = rows.filter((r) => r.kind === 'prospect_image' && removed.has(r.path)).map((r) => r.path);
+    for (const part of chunks(proImgs, 200)) {
+      const { error } = await svc.from('prospects').update({ image_path: null }).in('image_path', part);
+      if (error) errors.push(error.message);
+    }
+    // 4. מפרסמים פוטנציאליים (הליד שנוצר מהם לא נוגעים בו)
     const proIds = rows.filter((r) => r.kind === 'prospect_row').map((r) => Number(r.path)).filter(Number.isFinite);
     let proRows = 0;
     for (const part of chunks(proIds, 200)) {

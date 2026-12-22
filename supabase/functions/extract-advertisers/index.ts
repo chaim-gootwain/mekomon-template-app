@@ -24,7 +24,7 @@ const SIZES = ['full', 'half', 'third', 'quarter', 'eighth', 'strip', 'small', '
 const KINDS = ['business', 'editorial', 'own_house', 'public_notice', 'personal', 'other'];
 const FITS = ['local', 'serves_area', 'online_national', 'far'];
 
-function buildSystem(paperName: string, region: string, contentRules: string) {
+function buildSystem(paperName: string, region: string, contentRules: string, excludeFields: string[] = []) {
   return `אתה עוזר מכירות של המקומון "${paperName}". האזור שהעיתון משרת: ${region}.
 תקבל תמונה של עמוד אחד מעיתון, מגזין או עלון. תפקידך לזהות כל מודעה בעמוד ולחלץ את פרטי המפרסם,
 כדי שנוכל להציע לו לפרסם אצלנו. החזר JSON בלבד — בלי טקסט נוסף ובלי גדרות קוד.
@@ -64,9 +64,12 @@ function buildSystem(paperName: string, region: string, contentRules: string) {
 - kind: business=מודעה של עסק/נותן שירות/מוסד שמוכר משהו (זה מה שאנחנו מחפשים) · editorial=כתבה/תוכן מערכתי · own_house=מודעה של העיתון עצמו (מנויים, "פרסמו אצלנו") · public_notice=הודעה רשמית של מועצה/רשות, מכרז, הודעת אבל/מזל טוב · personal=מודעה פרטית של אדם (דירה להשכרה, מכירת חפץ יד שנייה) · other.
 - טלפונים: העתק בדיוק כפי שמופיעים (ספרות ומקפים). אם יש כמה — הראשי ב-phone והשני ב-phone2. אל תמציא מספר.
 - is_online=true כשהעסק מוכר/משרת אונליין או בכל הארץ (אתר, משלוחים ארציים, שירות מקוון).
-- region_fit: local=העסק נמצא באזור שלנו · serves_area=נמצא מחוץ לאזור אבל מגיע/משרת אותו (או אזור רחב שכולל אותו) · online_national=עסק אונליין/ארצי שרלוונטי לכל אחד · far=עסק מקומי של אזור אחר שלא מגיע אלינו. כשאין מידע על מיקום — online_national אם יש אתר/משלוחים, אחרת serves_area.
+- region_fit: local=העסק נמצא באזור שלנו · serves_area=נמצא מחוץ לאזור אבל מגיע/משרת אותו (או אזור רחב שכולל אותו) · online_national=עסק אונליין/ארצי שרלוונטי לכל אחד · far=עסק מקומי של אזור אחר שלא מגיע אלינו.
+  כשאין מידע על מיקום: online_national רק אם יש אתר, משלוחים ארציים או רשת סניפים; נותן שירות מקומי (אינסטלציה, חשמלאי, הובלות, שיפוצים, צבע, ניקיון, גן/מעון, שיעורים פרטיים, נהיגה, קוסמטיקה, השכרת ציוד לאירועים וכד') — far, כי הוא משרת את היישוב שבו העיתון המקורי מופץ; אחרת serves_area.
 - content_ok: האם המודעה מתאימה לאופי העיתון שלנו. ${contentRules}
-  content_ok=false רק כשהמודעה ברורה שאינה מתאימה, ואז content_reason קצר.
+  content_ok=false רק כשהמודעה ברורה שאינה מתאימה, ואז content_reason קצר.${excludeFields.length ? `
+- תחומים שהעורך סימן כלא רלוונטיים: ${excludeFields.join(' · ')}.
+  עסק שהתחום שלו אחד מאלה או קרוב אליו מאוד → content_ok=false, content_reason="תחום שסומן לא רלוונטי".` : ''}
 - שדה שאינו מופיע → null. אל תנחש פרטי קשר.
 - אם אין בעמוד אף מודעה → {"ads": []}.`;
 }
@@ -183,6 +186,9 @@ Deno.serve(async (req: Request) => {
 
     const paperName = str(body.paper_name) || '@@PAPER_NAME@@';
     const region = str(body.region) || paperName;
+    // תחומים שהעורך פוסל (נלמד מ"לא רלוונטי" + רשימה ידנית) — עד 80 פריטים קצרים
+    const excludeFields = (Array.isArray(body.exclude_fields) ? body.exclude_fields : [])
+      .map((x) => (str(x) || '').slice(0, 40)).filter(Boolean).slice(0, 80);
     const contentRules = str(body.content_rules) ||
       'העיתון קהילתי-משפחתי ושמרני: מודעה שאינה צנועה, או שתוכנה לא הולם קהל משפחתי ושמרני — content_ok=false.';
 
@@ -196,7 +202,7 @@ Deno.serve(async (req: Request) => {
         output_config: { effort: 'low' },
         // ההוראות זהות בכל עמודי הקובץ → נשמרות במטמון: מחיר מלא פעם אחת,
         // ובשאר העמודים (בתוך 5 דקות) קריאה מהמטמון בעלות זעירה
-        system: [{ type: 'text', text: buildSystem(paperName, region, contentRules), cache_control: { type: 'ephemeral' } }],
+        system: [{ type: 'text', text: buildSystem(paperName, region, contentRules, excludeFields), cache_control: { type: 'ephemeral' } }],
         messages: [{
           role: 'user',
           content: [

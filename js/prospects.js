@@ -37,6 +37,24 @@ const PS_TABS = [
 
 /* ---------- עזרי נרמול ---------- */
 function psPhKey(p) { return String(p || '').replace(/\D/g, '').slice(-9); }
+// תחום מנורמל להשוואה: בלי גרשיים ומקפים, רווחים אחידים
+function psFieldKey(f) { return String(f || '').replace(/["'״׳\-–—]/g, ' ').replace(/\s+/g, ' ').trim(); }
+function psLines(v) { return String(v || '').split(/[\n,]/).map(psFieldKey).filter(Boolean); }
+/* תחומים לסינון בסריקה (חיים, 22.12.2026): תחום שסומן "לא רלוונטי" 3 פעמים ומעלה,
+   ועוד הרשימה הידנית (prospect_exclude_fields), חוץ ממה שברשימת "לא לסנן"
+   (prospect_keep_fields). מחזיר { learned, list } — learned לתצוגה בהגדרות. */
+const PS_LEARN_MIN = 3;
+function psExcludeFields(rows, settings) {
+  const cnt = {};
+  (rows || []).forEach(r => {
+    if (r.status !== 'rejected') return;
+    const k = psFieldKey(r.field); if (k) cnt[k] = (cnt[k] || 0) + 1;
+  });
+  const keep = new Set(psLines(settings && settings.prospect_keep_fields));
+  const learned = Object.keys(cnt).filter(k => cnt[k] >= PS_LEARN_MIN && !keep.has(k)).sort((a, b) => cnt[b] - cnt[a]);
+  const manual = psLines(settings && settings.prospect_exclude_fields).filter(k => !keep.has(k));
+  return { learned, list: [...new Set([...learned, ...manual])] };
+}
 function psPhReal(k) { return k && k.length >= 7; }
 function psNameKey(n) {
   return String(n || '').toLowerCase()
@@ -213,10 +231,13 @@ async function psStartScan() {
    ההשוואה מול לקוחות ולידים נעשית בשרת (prospect_match) — כך גם סוכן,
    שרואה רק את הלקוחות שלו, לא יוסיף לקוח/ליד של סוכן אחר כ"מפרסם חדש". */
 async function psLoadIndex() {
-  const pros = await runAll((f, t) => db.from('prospects').select('id,name,name_key,phone_key,size_rank,best_size,appearances,sources,image_path,status').order('id').range(f, t));
+  const pros = await runAll((f, t) => db.from('prospects').select('id,name,name_key,phone_key,size_rank,best_size,appearances,sources,image_path,status,field').order('id').range(f, t));
   const ix = { proPh: {}, proName: {}, match: {} };
   pros.forEach(p => psIndexPro(ix, p));
   _psScan.ix = ix;
+  const ex = psExcludeFields(pros, cache.settings || {});
+  _psScan.excludeFields = ex.list;
+  _psScan.excludeSet = new Set(ex.list);
 }
 async function psMatch(phKeys, name, memo) {
   const nk = psSqlNameKey(name);
@@ -309,6 +330,7 @@ async function psExtract(b64) {
     paper_name: (cache.settings && cache.settings.paper_name) || '@@PAPER_NAME@@',
     region: psRegion(),
     content_rules: (cache.settings && cache.settings.prospect_content_rules) || '',
+    exclude_fields: (_psScan && _psScan.excludeFields) || [],
   };
   let lastErr = 'הסריקה נעצרה';
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -385,7 +407,8 @@ async function psHandleAd(ad, pageNum, jobs) {
     };
     if (sizeRank > (pro.size_rank || 0)) {
       upd.size_rank = sizeRank; upd.best_size = ad.size;
-      if (ad.bbox) jobs.push({ id: pro.id, bbox: ad.bbox }); // צילום חדש — של המודעה הגדולה יותר
+      // צילום חדש — של המודעה הגדולה יותר (לא למפרסם שסומן "לא רלוונטי": הוא נשמר בלי צילום)
+      if (ad.bbox && pro.status !== 'rejected') jobs.push({ id: pro.id, bbox: ad.bbox });
     }
     if (winback) { upd.winback = true; upd.customer_id = customerId; }
     await run(db.from('prospects').update(upd).eq('id', pro.id), 'שגיאה בעדכון מפרסם');
@@ -400,6 +423,8 @@ async function psHandleAd(ad, pageNum, jobs) {
   if (noContact) { status = 'filtered'; reason = 'אין פרטי קשר במודעה (ייתכן חלק ממודעה גדולה)'; }
   else if (ad.content_ok === false) { status = 'filtered'; reason = 'תוכן לא מתאים' + (ad.content_reason ? ': ' + ad.content_reason : ''); }
   else if (ad.region_fit === 'far' && !ad.is_online) { status = 'filtered'; reason = 'עסק מאזור רחוק' + (ad.location ? ' (' + ad.location + ')' : ''); }
+  else if (ad.size === 'classified' || ad.size === 'small') { status = 'filtered'; reason = 'מודעת לוח / מודעה קטנה'; }
+  else if (s.excludeSet && s.excludeSet.has(psFieldKey(ad.field))) { status = 'filtered'; reason = 'תחום שסומן לא רלוונטי'; }
 
   // מפרסם שהמערכת סיננה לא נשמר — הסריקה הבאה תסנן אותו שוב (חיים, 22.12.2026)
   if (status === 'filtered') { s.stats.filtered++; return; }
@@ -521,8 +546,14 @@ async function psZoom(id) {
 }
 
 async function psSetStatus(id, status) {
-  await run(db.from('prospects').update({ status, updated_at: new Date().toISOString() }).eq('id', id));
-  const r = _ps.rows.find(x => x.id === id); if (r) r.status = status;
+  const r = _ps.rows.find(x => x.id === id);
+  const upd = { status, updated_at: new Date().toISOString() };
+  // "לא רלוונטי" נשמר כרשומה קטנה בלי צילום — כדי שהסריקה לא תחזיר אותו
+  if (status === 'rejected' && r && r.image_path) {
+    try { await db.storage.from(PS_BUCKET).remove([r.image_path]); upd.image_path = null; } catch (e) { console.error('prospect photo remove', e); }
+  }
+  await run(db.from('prospects').update(upd).eq('id', id));
+  if (r) Object.assign(r, upd);
   psDrawList();
 }
 
@@ -618,15 +649,22 @@ async function psOpenLead(leadId) {
 /* ---------- הגדרות סינון ---------- */
 function psSettings() {
   const s = cache.settings || {};
+  const learned = psExcludeFields((_ps && _ps.rows) || [], s).learned;
+  const learnedTxt = learned.length ? learned.join(' · ') : 'עוד אין';
   openForm('הגדרות סינון מפרסמים', [
     { type: 'html', html: '<div class="muted" style="font-size:.85rem">הבינה המלאכותית משתמשת בהגדרות האלה כדי להחליט מי רלוונטי. שינוי חל על סריקות חדשות.</div>' },
     { name: 'prospect_region', label: 'האזור שהעיתון משרת (יישובים / אזור)', type: 'textarea', rows: 2 },
     { name: 'prospect_content_rules', label: 'אילו מודעות לא מתאימות לאופי העיתון', type: 'textarea', rows: 3 },
+    { type: 'html', html: `<div class="muted" style="font-size:.82rem">מסוננים תמיד: מודעות לוח ומודעות קטנות, ונותני שירות מקומיים בלי מיקום במודעה.<br>תחומים שהמערכת למדה ממך (סומנו "לא רלוונטי" ${PS_LEARN_MIN} פעמים ומעלה): ${esc(learnedTxt)}</div>` },
+    { name: 'prospect_exclude_fields', label: 'תחומים נוספים לסינון (שורה לכל תחום)', type: 'textarea', rows: 3 },
+    { name: 'prospect_keep_fields', label: 'תחומים שלא לסנן, גם אם סומנו לא רלוונטי', type: 'textarea', rows: 2 },
   ], {
     prospect_region: s.prospect_region || s.paper_city || '',
+    prospect_exclude_fields: s.prospect_exclude_fields || '',
+    prospect_keep_fields: s.prospect_keep_fields || '',
     prospect_content_rules: s.prospect_content_rules || 'העיתון קהילתי-משפחתי ושמרני: מודעה שאינה צנועה, או שתוכנה לא הולם קהל משפחתי ושמרני, אינה מתאימה.',
   }, async (rec) => {
-    for (const key of ['prospect_region', 'prospect_content_rules']) {
+    for (const key of ['prospect_region', 'prospect_content_rules', 'prospect_exclude_fields', 'prospect_keep_fields']) {
       await run(db.from('settings').upsert({ key, value: rec[key] || '' }));
       cache.settings[key] = rec[key] || '';
     }
