@@ -352,9 +352,18 @@ function _nameWordNear(a, b) {
   }
   return diff + (a.length - i) + (b.length - j) <= 1;
 }
-function _nameSimilar(a, b) {
-  const x = leadNameWords(a), y = leadNameWords(b);
+/* common: מילים נפוצות (מופיעות בשמות רבים — "קורס", "סטודיו"...) לא נחשבות לבד
+   (23.12.2026: "שרי רוזנטל קורס איפור" התריע על כל ליד עם "קורס"). */
+function _nameSimilar(a, b, common) {
+  const ok = w => !common || !common.has(_nameWordNorm(w));
+  const x = leadNameWords(a).filter(ok), y = leadNameWords(b).filter(ok);
   return x.some(w => y.some(v => _nameWordNear(w, v)));
+}
+/* מילים שמופיעות ב-4 שמות שונים ומעלה ברשימה — נפוצות מכדי להעיד על אותו עסק */
+function _nameCommonWords(names) {
+  const cnt = {};
+  (names || []).forEach(n => new Set(leadNameWords(n).map(_nameWordNorm)).forEach(w => { cnt[w] = (cnt[w] || 0) + 1; }));
+  return new Set(Object.keys(cnt).filter(w => cnt[w] >= 4));
 }
 async function similarNamesFinder(names, leads) {
   const baseWords = [...new Set(names.flatMap(leadNameWords))];
@@ -374,9 +383,10 @@ async function similarNamesFinder(names, leads) {
       }
     } catch (e) { }
   }
+  const common = _nameCommonWords([...(pool || []).map(l => l.name), ...customers.map(c => c.name), ...(_leads || []).map(l => l.name)]);
   return name => {
     if (!leadNameWords(name).length) return [];
-    const hit = n => _nameSimilar(n, name);
+    const hit = n => _nameSimilar(n, name, common);
     const out = [];
     // לידים — צפייה משותפת, כולל של סוכנים אחרים, של המאגר וסגורים
     (pool || []).filter(l => hit(l.name)).slice(0, 5).forEach(l => {
@@ -512,7 +522,15 @@ function leadQuickAdd() {
 
         // 2) קיים במאגר ללא שיוך — אפשר לתפוס אותו
         if (d.unassigned) {
-          const ex = _leads.find(x => x.phone === rec.phone && x.agent_id == null);
+          // השוואה מנורמלת (058-324... מול 058324...) — השוואה מדויקת לא מצאה, והסוכנת נתקעה
+          const _nd = normPhone(rec.phone);
+          let ex = _leads.find(x => x.agent_id == null && normPhone(x.phone) === _nd);
+          if (!ex) {
+            try {
+              const { data: _pl } = await db.from('leads').select('id,name,phone,agent_id').is('agent_id', null).eq('name', d.name).limit(10);
+              ex = (_pl || []).find(x => normPhone(x.phone) === _nd) || (_pl || [])[0] || null;
+            } catch (e) { }
+          }
           if (ex) {
             if (confirm(`הליד כבר קיים במאגר ללא שיוך בשם "${d.name}".\nלפתוח אותו כדי לתפוס?`)) {
               closeForm(); openLeadCard(ex.id);
