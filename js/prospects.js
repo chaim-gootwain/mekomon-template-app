@@ -9,7 +9,9 @@
        לקוח פעיל / ליד קיים → לא נכנס לרשימה (מוצג בסיכום).
        לקוח בעבר (crm_status=past או בלי מודעה 180 יום) → נכנס עם תגית "להחזיר".
      • מפרסם שכבר ברשימה → מצטבר (appearances, sources, הגודל הגדול).
-     • אזור רחוק / תוכן לא מתאים / בלי פרטי קשר → מסונן ולא נשמר (נספר בסיכום).
+     • אזור רחוק / תוכן לא מתאים / בלי פרטי קשר / לוח וקטנות / תחום שנפסל →
+       status=filtered (לשונית "סוננו", "↩ החזר לרשימה" בלחיצה). נמחק אחרי 30 יום.
+     • בלי מיקום במודעה → region_fit=unknown ("מיקום לא ידוע"), נשאר ברשימה.
      • צילום המודעה נחתך מהעמוד ונשמר ב-ad-files/prospects/.
    "העבר ללידים" פותח טופס ליד ממולא → ליד רגיל, והמפרסם והצילום שלו
    נמחקים מהרשימה (הוא כבר בלידים; הסריקה הבאה מזהה אותו כליד קיים).
@@ -28,10 +30,11 @@ const PS_SIZE = {
   eighth: ['שמינית', 3], strip: ['סטריפ', 3], small: ['מודעה קטנה', 2], classified: ['מודעת לוח', 1],
 };
 const PS_KIND = { competitor: 'עיתון מתחרה', magazine: 'מגזין / עלון', own: 'גיליון קודם שלנו' };
-const PS_FIT = { local: 'מקומי', serves_area: 'משרת את האזור', online_national: 'אונליין / ארצי', far: 'אזור רחוק' };
+const PS_FIT = { local: 'מקומי', serves_area: 'משרת את האזור', online_national: 'אונליין / ארצי', far: 'אזור רחוק', unknown: '❓ מיקום לא ידוע' };
 const PS_TABS = [
   { id: 'new', t: 'לטיפול' },
   { id: 'winback', t: 'לקוחות עבר — להחזיר' },
+  { id: 'filtered', t: 'סוננו' },
   { id: 'rejected', t: 'לא רלוונטי' },
 ];
 
@@ -426,9 +429,6 @@ async function psHandleAd(ad, pageNum, jobs) {
   else if (ad.size === 'classified' || ad.size === 'small') { status = 'filtered'; reason = 'מודעת לוח / מודעה קטנה'; }
   else if (s.excludeSet && s.excludeSet.has(psFieldKey(ad.field))) { status = 'filtered'; reason = 'תחום שסומן לא רלוונטי'; }
 
-  // מפרסם שהמערכת סיננה לא נשמר — הסריקה הבאה תסנן אותו שוב (חיים, 22.12.2026)
-  if (status === 'filtered') { s.stats.filtered++; return; }
-
   const rec = {
     name: ad.business_name, name_key: nKey || null,
     phone: ad.phone, phone_key: phKeys[0] || null, phone2: ad.phone2,
@@ -443,7 +443,8 @@ async function psHandleAd(ad, pageNum, jobs) {
   const saved = await run(db.from('prospects').insert(rec).select('id,name,name_key,phone_key,size_rank,best_size,appearances,sources,image_path,status').single(), 'שגיאה בשמירת מפרסם');
   psIndexPro(ix, saved);
   if (ad.bbox) jobs.push({ id: saved.id, bbox: ad.bbox });
-  s.stats.added++; if (winback) s.stats.winback++;
+  if (status === 'filtered') s.stats.filtered++;
+  else { s.stats.added++; if (winback) s.stats.winback++; }
 }
 function psNoteExisting(label) {
   const arr = _psScan.stats.existing;
@@ -655,7 +656,7 @@ function psSettings() {
     { type: 'html', html: '<div class="muted" style="font-size:.85rem">הבינה המלאכותית משתמשת בהגדרות האלה כדי להחליט מי רלוונטי. שינוי חל על סריקות חדשות.</div>' },
     { name: 'prospect_region', label: 'האזור שהעיתון משרת (יישובים / אזור)', type: 'textarea', rows: 2 },
     { name: 'prospect_content_rules', label: 'אילו מודעות לא מתאימות לאופי העיתון', type: 'textarea', rows: 3 },
-    { type: 'html', html: `<div class="muted" style="font-size:.82rem">מסוננים תמיד: מודעות לוח ומודעות קטנות, ונותני שירות מקומיים בלי מיקום במודעה.<br>תחומים שהמערכת למדה ממך (סומנו "לא רלוונטי" ${PS_LEARN_MIN} פעמים ומעלה): ${esc(learnedTxt)}</div>` },
+    { type: 'html', html: `<div class="muted" style="font-size:.82rem">מסוננים תמיד (ומופיעים בלשונית "סוננו"): מודעות לוח ומודעות קטנות. עסק בלי מיקום במודעה מופיע עם "מיקום לא ידוע".<br>תחומים שהמערכת למדה ממך (סומנו "לא רלוונטי" ${PS_LEARN_MIN} פעמים ומעלה): ${esc(learnedTxt)}</div>` },
     { name: 'prospect_exclude_fields', label: 'תחומים נוספים לסינון (שורה לכל תחום)', type: 'textarea', rows: 3 },
     { name: 'prospect_keep_fields', label: 'תחומים שלא לסנן, גם אם סומנו לא רלוונטי', type: 'textarea', rows: 2 },
   ], {

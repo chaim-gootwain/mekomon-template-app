@@ -22,7 +22,7 @@ const MAX_IMAGE_B64 = 7_000_000; // ~5MB תמונה
 
 const SIZES = ['full', 'half', 'third', 'quarter', 'eighth', 'strip', 'small', 'classified'];
 const KINDS = ['business', 'editorial', 'own_house', 'public_notice', 'personal', 'other'];
-const FITS = ['local', 'serves_area', 'online_national', 'far'];
+const FITS = ['local', 'serves_area', 'online_national', 'far', 'unknown'];
 
 function buildSystem(paperName: string, region: string, contentRules: string, excludeFields: string[] = []) {
   return `אתה עוזר מכירות של המקומון "${paperName}". האזור שהעיתון משרת: ${region}.
@@ -65,7 +65,7 @@ function buildSystem(paperName: string, region: string, contentRules: string, ex
 - טלפונים: העתק בדיוק כפי שמופיעים (ספרות ומקפים). אם יש כמה — הראשי ב-phone והשני ב-phone2. אל תמציא מספר.
 - is_online=true כשהעסק מוכר/משרת אונליין או בכל הארץ (אתר, משלוחים ארציים, שירות מקוון).
 - region_fit: local=העסק נמצא באזור שלנו · serves_area=נמצא מחוץ לאזור אבל מגיע/משרת אותו (או אזור רחב שכולל אותו) · online_national=עסק אונליין/ארצי שרלוונטי לכל אחד · far=עסק מקומי של אזור אחר שלא מגיע אלינו.
-  כשאין מידע על מיקום: online_national רק אם יש אתר, משלוחים ארציים או רשת סניפים; נותן שירות מקומי (אינסטלציה, חשמלאי, הובלות, שיפוצים, צבע, ניקיון, גן/מעון, שיעורים פרטיים, נהיגה, קוסמטיקה, השכרת ציוד לאירועים וכד') — far, כי הוא משרת את היישוב שבו העיתון המקורי מופץ; אחרת serves_area.
+  כשאין מידע על מיקום: online_national רק אם יש אתר, משלוחים ארציים או רשת סניפים; אחרת unknown (מיקום לא ידוע — העורך יחליט). far רק כשהמודעה מראה שהעסק נמצא באזור אחר.
 - content_ok: האם המודעה מתאימה לאופי העיתון שלנו. ${contentRules}
   content_ok=false רק כשהמודעה ברורה שאינה מתאימה, ואז content_reason קצר.${excludeFields.length ? `
 - תחומים שהעורך סימן כלא רלוונטיים: ${excludeFields.join(' · ')}.
