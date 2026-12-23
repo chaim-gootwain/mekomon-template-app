@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>@@PAPER_NAME@@ — הסרה מרשימת הגיליון</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Assistant:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* דף ההסרה מתפוצת הגיליון — נפתח מהקישור שבתחתית המייל.
+   ההסרה עצמה ב-POST לפונקציה newsletter-public (פתיחת הדף לא מסירה,
+   כי סורקי מייל פותחים קישורים לבד). */
+:root { --brand:@@COLOR_BRAND@@; --brand-dark:@@COLOR_DARK@@; --bg:@@COLOR_BG@@; --muted:#64748b; }
+* { box-sizing:border-box; margin:0; padding:0; }
+body { font-family:'Assistant','Segoe UI',Arial,sans-serif; background:var(--bg); color:#1c2438; min-height:100vh; }
+.top { background:var(--brand-dark); color:#fff; padding:22px 16px; text-align:center; font-size:1.6rem; font-weight:800; }
+.wrap { max-width:520px; margin:0 auto; padding:24px 16px 60px; }
+.card { background:#fff; border-radius:14px; box-shadow:0 2px 12px rgba(29,39,101,.08); padding:26px 20px; text-align:center; }
+h2 { color:var(--brand-dark); font-size:1.2rem; margin-bottom:10px; }
+p { line-height:1.6; color:#334155; }
+.btn { background:var(--brand); color:#fff; border:none; border-radius:9px; padding:11px 26px; font-size:1rem;
+  font-weight:700; font-family:inherit; cursor:pointer; margin-top:18px; }
+.btn.ghost { background:none; color:var(--brand-dark); text-decoration:underline; font-weight:600; }
+.btn:disabled { opacity:.6; }
+</style>
+</head>
+<body>
+<div class="top">@@PAPER_NAME@@</div>
+<div class="wrap"><div class="card" id="box">
+<h2>הסרה מרשימת הגיליון במייל</h2>
+<p>לא תקבלו יותר את הגיליון של @@PAPER_NAME@@ למייל.</p>
+<button class="btn" id="go" onclick="act('unsub')">הסירו אותי</button>
+</div></div>
+<script>
+'use strict';
+const FN = '@@SUPABASE_URL@@/functions/v1/newsletter-public';
+const t = new URLSearchParams(location.search).get('t') || '';
+const box = document.getElementById('box');
+const okToken = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(t);
+if (!okToken || FN.startsWith('PASTE') || FN.startsWith('@@')) {
+  box.innerHTML = '<h2>הקישור לא תקין</h2><p>להסרה אפשר פשוט להשיב למייל ולכתוב "הסר".</p>';
+}
+async function act(a) {
+  const b = document.querySelector('.btn'); if (b) b.disabled = true;
+  try {
+    const r = await fetch(FN + '?a=' + a + '&t=' + encodeURIComponent(t), { method: 'POST' });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.ok) throw new Error(d.error || r.status);
+    if (a === 'unsub') {
+      box.innerHTML = '<h2>הוסרתם מהרשימה</h2><p>לא תקבלו יותר את הגיליון במייל.</p>' +
+        (d.test ? '<p style="color:var(--muted);font-size:.85rem">(זה היה מייל בדיקה — אף כתובת לא הוסרה)</p>' : '') +
+        '<button class="btn ghost" onclick="act(\'resub\')">לחצתי בטעות, החזירו אותי</button>';
+    } else {
+      box.innerHTML = '<h2>חזרתם לרשימה</h2><p>הגיליון ימשיך להגיע אליכם למייל.</p>';
+    }
+  } catch (e) {
+    box.innerHTML = '<h2>משהו השתבש</h2><p>נסו שוב מאוחר יותר, או השיבו למייל וכתבו "הסר".</p>';
+  }
+}
+</script>
+</body>
+</html>

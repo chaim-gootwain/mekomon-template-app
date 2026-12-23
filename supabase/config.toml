@@ -83,3 +83,11 @@ verify_jwt = false
 [functions.ad-files-cleanup]
 # קריאת cron — מאמתת בעצמה דרך CRON_SECRET (או מנהל מחובר), לא דרך JWT
 verify_jwt = false
+
+[functions.newsletter-send]
+# שליחת הגיליון למנויי המייל (SES) — מנהל מחובר בלבד
+verify_jwt = true
+
+[functions.newsletter-public]
+# קישורי ההסרה וקריאת הגיליון מתוך המייל — ציבורי, מאמת לפי טוקן המנוי
+verify_jwt = false
