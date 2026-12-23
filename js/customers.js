@@ -449,6 +449,7 @@ ${canMoney ? `
 <span>סה"כ חויב: <b>${money(totalCharged)}</b></span>
 <span>שולם: <b>${money(totalPaid)}</b></span>
 <span>${openCh.length} חיובים פתוחים</span>
+${debt < -0.005 && profile.role === 'admin' ? `<button class="btn btn-sm" style="margin-inline-start:auto" onclick="custRefundOpen(${id}, ${Math.round(-debt * 100) / 100})" title="רישום כסף שהוחזר ללקוח מיתרת הזכות שלו — בכרטסת בלבד, בלי מסמך ב-EZcount">💸 החזר כספי</button>` : ''}
 </div>
 <div id="ccContracts">
 <div style="margin:0 0 6px"><b>חבילות</b>${contracts.length ? ` <span class="muted">(${contracts.length})</span>` : ''}</div>
@@ -1288,5 +1289,49 @@ function agencyEdit(id) {
     await refreshCache();
     toast('נשמר');
     openPage('settings');
+  });
+}
+
+
+/* ── החזר כספי ללקוח ────────────────────────────────────────────────
+   כשללקוח יש יתרת זכות (למשל אחרי חשבונית זיכוי) והכסף הוחזר לו —
+   נרשם כתשלום שלילי בכרטסת, כך שהיתרה חוזרת ל-0. אין מסמך ב-EZcount:
+   מסמך המס הוא חשבונית הזיכוי. פונקציה טהורה לבדיקת הסכום. */
+function _custRefundCheck(amount, credit) {
+  const amt = Math.round(Number(amount) * 100) / 100;
+  const max = Math.round(Number(credit) * 100) / 100;
+  if (!(amt > 0)) return 'יש להזין סכום גדול מ-0';
+  if (!(max > 0)) return 'ללקוח אין יתרת זכות';
+  if (amt > max + 0.001) return 'הסכום גבוה מיתרת הזכות (' + money(max) + ')';
+  return null;
+}
+function custRefundOpen(cid, credit) {
+  if (profile.role !== 'admin') { toast('למנהל בלבד', true); return; }
+  document.getElementById('viewBack').classList.remove('open');
+  openForm('💸 החזר כספי ללקוח — יתרת זכות ' + money(credit), [
+    { name: 'amount', label: 'סכום שהוחזר (₪)', type: 'number', required: true, default: credit },
+    { name: 'method', label: 'אמצעי', type: 'select', required: true, default: 'transfer',
+      options: Object.entries(PAY_METHODS).map(([v, t]) => ({ v, t })) },
+    { name: 'paid_date', label: 'תאריך ההחזר', type: 'date', default: today(), required: true },
+    { name: 'notes', label: 'הערה', required: true },
+  ], {}, async (rec) => {
+    const err = _custRefundCheck(rec.amount, credit);
+    if (err) { toast(err, true); throw new Error(err); } // הטופס נשאר פתוח
+    const amt = Math.round(Number(rec.amount) * 100) / 100;
+    if (!confirm('לרשום החזר כספי של ' + money(amt) + ' ללקוח?\n(רישום בכרטסת בלבד — לא מופק מסמך ב-EZcount)')) throw new Error('cancelled');
+    // משייכים לשורת הזיכוי האחרונה של הלקוח אם יש (לתצוגה), אחרת בלי שיוך
+    let chargeId = null;
+    try {
+      const { data } = await db.from('charges').select('id').eq('customer_id', cid).lt('amount', 0)
+        .not('status', 'in', '(cancelled,lost)').order('id', { ascending: false }).limit(1);
+      chargeId = (data && data[0]) ? data[0].id : null;
+    } catch (e) { }
+    await run(db.from('payments').insert({
+      charge_id: chargeId, customer_id: cid, amount: -amt, method: rec.method, paid_date: rec.paid_date,
+      notes: 'החזר כספי ללקוח' + (rec.notes ? ' — ' + rec.notes : ''), created_by: profile.id,
+    }), 'רישום ההחזר');
+    try { await addInteraction('customer', cid, '💸 החזר כספי ' + money(amt) + (rec.notes ? ' — ' + rec.notes : '')); } catch (e) { }
+    toast('✓ נרשם החזר כספי של ' + money(amt));
+    openCustomerCard(cid);
   });
 }
