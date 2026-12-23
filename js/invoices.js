@@ -56,6 +56,8 @@ function _invCreditedMap(docs) {
   (docs || []).forEach(d => {
     if (d.doc_kind !== 'credit' || d.status !== 'issued') return;
     const sent = (d.raw && d.raw._sent) || {};
+    // זיכוי חלקי לא מבטל את המסמך המקורי — המסמך נשאר בתוקף
+    if (_invIsPartialCredit(d)) return;
     let m = String(sent.comment || '').match(/זיכוי למסמך\s*([0-9A-Za-z-]+)/);
     if (!m) { const it = (sent.items || [])[0]; m = String((it && it.details) || '').match(/ביטול \/ זיכוי —.*?\s([0-9]+)\s*$/); }
     if (m) map[m[1]] = String(d.doc_number || '');
@@ -157,6 +159,8 @@ function invPanelHtml(cust, docs, issMap) {
       ? `<span class="pill green" title="שולם — נסגר במסמך תשלום">✓ שולם${d.settled_by_doc ? ' · ' + esc(d.settled_by_doc) : ''}</span>` : ''}
           ${d.status === 'issued' && d.doc_kind === 'proforma' && !d.settled_at && typeof profile !== 'undefined' && profile.role === 'admin'
       ? `<button class="btn btn-sm btn-ghost" onclick="invReissue(${d.id})" title="מפיק חשבון עסקה חדש עם אותן שורות (כולל המשפט הקבוע של הלקוח), ומבטל את הישן ביטול פנימי">🔁 הפק מחדש</button>` : ''}
+          ${d.status === 'issued' && ['tax_invoice', 'invoice_receipt'].includes(d.doc_kind) && typeof profile !== 'undefined' && profile.role === 'admin'
+      ? `<button class="btn btn-sm btn-ghost" onclick="invPartialCreditOpen(${d.id})" title="חשבונית זיכוי על חלק מהסכום — המסמך המקורי נשאר בתוקף">↩️ זיכוי חלקי</button>` : ''}
           ${d.status === 'issued' && d.doc_kind !== 'credit' && !_invIsReceiptReversal(d)
       ? `<button class="btn btn-sm btn-danger-ghost" onclick="invCredit(${d.id})">🚫 ביטול</button>` : ''}</td>
     </tr>`).join('');
@@ -682,6 +686,124 @@ async function invCredit(docId, opts = {}) {
       if (typeof openCustomerCard === 'function') openCustomerCard(d.customer_id);
     }
   }
+}
+
+/* ── חשבונית זיכוי חלקית ───────────────────────────────────────────
+   זיכוי (330) על חלק מסכום חשבונית מס / מס-קבלה — למשל מודעות ששולמו ולא
+   פורסמו. בניגוד ל"ביטול", המסמך המקורי נשאר בתוקף, המודעות לא משתנות,
+   והתשלומים שלו לא מבוטלים. סימון: הערת המסמך מתחילה ב"זיכוי חלקי למסמך". */
+function _invIsPartialCredit(d) {
+  if (!d || d.doc_kind !== 'credit') return false;
+  const sent = (d.raw && d.raw._sent) || {};
+  return /^\s*(?:★★[^\n]*\n)?זיכוי חלקי למסמך/.test(String(sent.comment || '')) || !!(d.raw && d.raw._partialOf);
+}
+/* מספר המסמך שזיכוי חלקי מתייחס אליו (או null) */
+function _invPartialCreditRef(d) {
+  if (!_invIsPartialCredit(d)) return null;
+  if (d.raw && d.raw._partialOf) return String(d.raw._partialOf);
+  const m = String(((d.raw && d.raw._sent) || {}).comment || '').match(/זיכוי חלקי למסמך\s*([0-9A-Za-z-]+)/);
+  return m ? m[1] : null;
+}
+/* סכום המסמך המקורי (כולל מע"מ) */
+function _invDocTotalGross(d) {
+  const cd = d && d.raw && d.raw.calculatedData;
+  const t = Number(d && d.total) > 0 ? Number(d.total) : (cd && Number(cd.price_total) > 0 ? Number(cd.price_total) : 0);
+  return Math.round(t * 100) / 100;
+}
+/* כמה כבר זוכה חלקית על המסמך, מתוך רשימת מסמכי הלקוח. פונקציה טהורה. */
+function _invPartialCreditedSum(num, docs) {
+  num = String(num || '').trim();
+  return Math.round((docs || []).filter(x => x.status === 'issued' && _invPartialCreditRef(x) === num)
+    .reduce((s, x) => s + Math.abs(_invDocTotalGross(x)), 0) * 100) / 100;
+}
+/* גוף ההפקה לזיכוי חלקי. מחזיר { body } או { error }. פונקציה טהורה.
+   transaction_id נגזר מהמסמך + הסכום + מספר הזיכויים הקודמים: לחיצה כפולה
+   לא מפיקה שני זיכויים, אבל זיכוי נוסף בהמשך אפשרי. */
+function _invPartialCreditBody(d, gross, reason, alreadyCredited, kindHe) {
+  const num = String((d && d.doc_number) || '').trim();
+  if (!num) return { error: 'למסמך אין מספר' };
+  if (!['tax_invoice', 'invoice_receipt'].includes(d.doc_kind)) return { error: 'זיכוי אפשרי רק על חשבונית מס או חשבונית מס-קבלה' };
+  if (d.status !== 'issued') return { error: 'המסמך אינו בתוקף' };
+  const total = _invDocTotalGross(d);
+  if (!(total > 0)) return { error: 'לא אותר סכום המסמך המקורי' };
+  const amt = Math.round(Number(gross) * 100) / 100;
+  if (!(amt > 0)) return { error: 'יש להזין סכום זיכוי גדול מ-0' };
+  const left = Math.round((total - (Number(alreadyCredited) || 0)) * 100) / 100;
+  if (amt > left + 0.001) return { error: 'הסכום גבוה מהיתרה שאפשר לזכות (' + left + ')' };
+  if (Math.abs(amt - total) < 0.005 && !(Number(alreadyCredited) > 0)) return { error: 'לזיכוי על כל הסכום יש להשתמש בכפתור "ביטול"' };
+  const why = String(reason || '').trim();
+  if (!why) return { error: 'יש לכתוב סיבה לזיכוי' };
+  const body = {
+    transaction_id: 'emu-pcredit-' + num + '-' + Math.round(amt * 100) + '-' + Math.round((Number(alreadyCredited) || 0) * 100),
+    customer_id: d.customer_id, doc_kind: 'credit', vat_included: true,
+    partial_credit: true, partial_ref: num,
+    items: [{ details: 'זיכוי — ' + why + ' (ל' + (kindHe || 'מסמך') + ' ' + num + ')', amount: 1, price: amt }],
+    comment: 'זיכוי חלקי למסמך ' + num + ' — ' + why,
+  };
+  const parentUuid = (d.raw && d.raw.doc_uuid) || d.doc_uuid || null;
+  if (parentUuid) body.parent = parentUuid;
+  return { body };
+}
+
+let _invPcState = null;
+async function invPartialCreditOpen(docId) {
+  if (typeof profile === 'undefined' || profile.role !== 'admin') { toast('זיכוי — למנהל בלבד', true); return; }
+  const d = await run(db.from('documents').select('*').eq('id', docId).single());
+  if (!d) { toast('מסמך לא נמצא', true); return; }
+  const docs = (await db.from('documents').select('id,doc_kind,status,doc_number,total,raw').eq('customer_id', d.customer_id).eq('doc_kind', 'credit')).data || [];
+  const already = _invPartialCreditedSum(d.doc_number, docs);
+  const total = _invDocTotalGross(d);
+  const c = (cache.customers || []).find(x => x.id === d.customer_id) || {};
+  _invPcState = { d, already, total, name: c.name || ('לקוח #' + d.customer_id) };
+  const kindHe = DOC_KIND_HE[d.doc_kind] || 'מסמך';
+  const modal = document.getElementById('viewModal');
+  modal.innerHTML = `
+    <h3>↩️ חשבונית זיכוי — ${esc(_invPcState.name)}</h3>
+    <p class="muted" style="font-size:.85rem">זיכוי על חלק מהסכום. ${esc(kindHe)} ${esc(d.doc_number)} נשארת בתוקף, והמודעות לא משתנות. החזר הכסף ללקוח נעשה בנפרד.</p>
+    <div style="margin:8px 0;font-size:.9rem">סכום המסמך: <b>${money(total)}</b>${already > 0 ? ` · כבר זוכה: <b>${money(already)}</b>` : ''} · אפשר לזכות עד: <b>${money(Math.round((total - already) * 100) / 100)}</b></div>
+    <label>סכום הזיכוי (כולל מע"מ)</label>
+    <input type="number" id="pcAmt" step="0.01" min="0" oninput="_invPcPreview()">
+    <label style="margin-top:8px">סיבת הזיכוי (תודפס על המסמך)</label>
+    <input type="text" id="pcWhy" placeholder="למשל: 4 חצאי עמוד ששולמו ולא פורסמו" oninput="_invPcPreview()">
+    <div id="pcPrev" style="margin-top:10px;font-size:.9rem"></div>
+    <div class="m-actions" style="margin-top:12px">
+      <button class="btn" onclick="invPartialCreditIssue()">הפק חשבונית זיכוי</button>
+      <button class="btn btn-ghost" onclick="document.getElementById('viewBack').classList.remove('open')">ביטול</button>
+    </div>`;
+  document.getElementById('viewBack').classList.add('open');
+  _invPcPreview();
+}
+function _invPcPreview() {
+  const el = document.getElementById('pcPrev'); if (!el || !_invPcState) return;
+  const amt = Number((document.getElementById('pcAmt') || {}).value) || 0;
+  const r = _invPartialCreditBody(_invPcState.d, amt, (document.getElementById('pcWhy') || {}).value, _invPcState.already, DOC_KIND_HE[_invPcState.d.doc_kind]);
+  if (r.error) { el.innerHTML = amt > 0 ? `<span style="color:var(--danger,#c0392b)">${esc(r.error)}</span>` : ''; return; }
+  const vat = _invVatRate(); const base = Math.round(amt / (1 + vat) * 100) / 100;
+  el.innerHTML = `בסיס: <b>${money(base)}</b> · מע"מ ${Math.round(vat * 100)}%: <b>${money(Math.round((amt - base) * 100) / 100)}</b> · סה"כ זיכוי: <b>${money(amt)}</b>`;
+}
+async function invPartialCreditIssue() {
+  if (!_invPcState) return;
+  const { d } = _invPcState;
+  const amt = Number((document.getElementById('pcAmt') || {}).value) || 0;
+  const why = (document.getElementById('pcWhy') || {}).value;
+  const kindHe = DOC_KIND_HE[d.doc_kind] || 'מסמך';
+  const r = _invPartialCreditBody(d, amt, why, _invPcState.already, kindHe);
+  if (r.error) { toast(r.error, true); return; }
+  const vat = _invVatRate(); const base = Math.round(amt / (1 + vat) * 100) / 100;
+  if (!confirm('תצוגה מקדימה — לפני הפקה:\n\nחשבונית זיכוי ל' + _invPcState.name +
+    '\nעל ' + kindHe + ' ' + d.doc_number + ' (המסמך נשאר בתוקף)' +
+    '\nסיבה: ' + String(why).trim() +
+    '\nבסיס: ' + money(base) + '  ·  מע"מ: ' + money(Math.round((amt - base) * 100) / 100) +
+    '\nסה"כ זיכוי: ' + money(amt) +
+    '\n\nלהפיק? (מסמך מס רשמי ב-EZcount)')) return;
+  document.getElementById('viewBack').classList.remove('open');
+  const res = await invCall(r.body);
+  if (res && res.ok && res.document && res.document.id) {
+    try { await db.from('documents').update({ raw: Object.assign({}, res.document.raw || {}, { _partialOf: String(d.doc_number) }) }).eq('id', res.document.id); } catch (e) { }
+  }
+  try { await addInteraction('customer', d.customer_id, '↩️ חשבונית זיכוי חלקית על ' + kindHe + ' ' + d.doc_number + ' — ' + money(amt) + ' · ' + String(why).trim()); } catch (e) { }
+  _invPcState = null;
+  if (typeof openCustomerCard === 'function') openCustomerCard(d.customer_id);
 }
 
 /* קבלת ביטול: קבלה (400) עם סכום שלילי שמבטלת קבלה קודמת ב-EZcount. אותה
