@@ -21,8 +21,10 @@ async function _invRecLoad() {
     .in('status', ['issued', 'pending_allocation']).in('doc_kind', ['proforma', 'tax_invoice', 'invoice_receipt', 'receipt', 'credit'])).data || [];
   const _cred = (typeof _invCreditedMap === 'function') ? _invCreditedMap(_all) : {};
   const docs = _all.filter(d => d.doc_kind !== 'credit' && !_cred[String(d.doc_number || '').trim()]);
-  const chg = (await db.from('charges').select('invoice_number,notes')).data || [];
-  const pays = (await db.from('payments').select('notes')).data || [];
+  // כל הרשומות, בעמודים — שאילתה רגילה מחזירה רק 1,000 שורות, ואז מסמכים
+  // שכבר נרשמו הופיעו כ"חסרים" ולחיצה עליהם רשמה חוב/תשלום כפול
+  const chg = await runAll((f, t) => db.from('charges').select('id,invoice_number,notes').order('id').range(f, t));
+  const pays = await runAll((f, t) => db.from('payments').select('id,notes').order('id').range(f, t));
   // "כבר טופל" = יש חיוב או תשלום שמתייג את המסמך (מסמך תשלום שנזקף לחוב פתוח נחשב מסונכרן)
   const has = (num) => chg.some(c => _icHasDocTag(c.notes, num) ||
     (c.invoice_number && String(c.invoice_number).trim() === String(num).trim())) ||
