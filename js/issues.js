@@ -386,7 +386,8 @@ const pos = kind === 'ad' && item.requested_placement ? ' 📍' + esc(item.reque
 const stg = kind === 'ad' && item.deal_stage && typeof dealStageLabel === 'function' ? dealStageLabel(item.deal_stage) : '';
 const sel = _fpSelChip && _fpSelChip.kind === kind && _fpSelChip.id === item.id;
 const _chipEdit = ['admin', 'editor'].includes(profile.role);
-const invBtn = (kind === 'ad' && _chipEdit) ? `<span onclick="event.stopPropagation();fpMarkInvoiced(${item.id})" style="cursor:pointer;font-weight:700;${['invoiced', 'paid'].includes(item.deal_stage) ? 'color:#9333ea' : 'opacity:.4'}" title="${['invoiced', 'paid'].includes(item.deal_stage) ? 'חשבונית הופקה — בטל סימון' : 'סמן: חשבונית הופקה'}">🧾</span> ` : '';
+const invBtn = (kind === 'ad' && _chipEdit) ? `<span onclick="event.stopPropagation();fpMarkInvoiced(${item.id})" style="cursor:pointer;font-weight:700;${['invoiced', 'paid'].includes(item.deal_stage) ? 'color:#9333ea' : 'opacity:.4'}" title="${['invoiced', 'paid'].includes(item.deal_stage) ? 'חשבונית הופקה — בטל סימון' : 'סמן: חשבונית הופקה'}">🧾</span> `
+ + `<span onclick="event.stopPropagation();fpResizeAd(${item.id})" style="cursor:pointer" title="שינוי גודל">📐</span> ` : '';
 return `<div class="fp-item ${kind}" draggable="true" style="margin-bottom:6px${sel ? ';outline:2px solid var(--brand);outline-offset:1px' : ''}"
 ondragstart="event.dataTransfer.setData('text/plain','${kind}:${item.id}')"
 onclick="fpSelectChip('${kind}',${item.id})"
@@ -414,7 +415,7 @@ ondrop="fpDrop(event, ${p})" onclick="fpTapPage(${p})"` : ''}>
 <div class="fp-num" style="display:flex;justify-content:space-between;align-items:center;gap:4px"><span>עמוד ${p}${special ? ` <span style="color:#b45309;font-size:.6rem">${special}</span>` : ''}${_alPreview ? ` <span style="color:#7c3aed;font-size:.6rem" title="קיבולת פרסום לשיבוץ האוטומטי (יחידות)">${_alPreview.used[p] || 0}/${_alPreview.caps[p] || 0}</span>` : ''}</span>${ads.length ? `<span style="font-size:.68rem;font-weight:700;color:${barCol}">${pct}%${over ? ' ⚠' : ''}</span>` : ''}</div>
 ${ads.length ? `<div style="height:3px;background:#eef2f7;border-radius:2px;overflow:hidden"><div style="height:3px;width:${Math.min(100, pct)}%;background:${barCol}"></div></div>` : ''}
 <div class="fp-items">
-${ads.map(a => `<div class="fp-item ad" style="${a._alProposed ? 'outline:2px dashed #7c3aed;outline-offset:1px' : ''}" draggable="${canEdit}" ondragstart="event.stopPropagation();event.dataTransfer.setData('text/plain','ad:${a.id}')" title="${esc(_adLabel(a))} — ${Math.round(_adFraction(a) * 100)}% מעמוד">${canEdit ? `<span onclick="event.stopPropagation();fpMarkInvoiced(${a.id})" style="cursor:pointer;font-weight:700;${['invoiced', 'paid'].includes(a.deal_stage) ? 'color:#9333ea' : 'opacity:.4'}" title="${['invoiced', 'paid'].includes(a.deal_stage) ? 'חשבונית הופקה — בטל סימון' : 'סמן: חשבונית הופקה'}">🧾</span> <span onclick="event.stopPropagation();fpEditAd(${a.id})" style="cursor:pointer;color:#2563eb;font-weight:700" title="עריכה">✎</span> <span onclick="event.stopPropagation();fpUnplace('ad',${a.id})" style="cursor:pointer;color:#b91c1c;font-weight:700" title="הסרה">✕</span> ` : ''}${a._alProposed ? '<span style="color:#7c3aed;font-size:.62rem;font-weight:700">מוצע</span> ' : ''}${_fpFileMark(a)}${esc(_adLabel(a).slice(0, 24))}</div>`).join('')}
+${ads.map(a => `<div class="fp-item ad" style="${a._alProposed ? 'outline:2px dashed #7c3aed;outline-offset:1px' : ''}" draggable="${canEdit}" ondragstart="event.stopPropagation();event.dataTransfer.setData('text/plain','ad:${a.id}')" title="${esc(_adLabel(a))} — ${Math.round(_adFraction(a) * 100)}% מעמוד">${canEdit ? `<span onclick="event.stopPropagation();fpMarkInvoiced(${a.id})" style="cursor:pointer;font-weight:700;${['invoiced', 'paid'].includes(a.deal_stage) ? 'color:#9333ea' : 'opacity:.4'}" title="${['invoiced', 'paid'].includes(a.deal_stage) ? 'חשבונית הופקה — בטל סימון' : 'סמן: חשבונית הופקה'}">🧾</span> <span onclick="event.stopPropagation();fpEditAd(${a.id})" style="cursor:pointer;color:#2563eb;font-weight:700" title="עריכה">✎</span> <span onclick="event.stopPropagation();fpResizeAd(${a.id})" style="cursor:pointer" title="שינוי גודל">📐</span> <span onclick="event.stopPropagation();fpUnplace('ad',${a.id})" style="cursor:pointer;color:#b91c1c;font-weight:700" title="הסרה">✕</span> ` : ''}${a._alProposed ? '<span style="color:#7c3aed;font-size:.62rem;font-weight:700">מוצע</span> ' : ''}${_fpFileMark(a)}${esc(_adLabel(a).slice(0, 24))}</div>`).join('')}
 ${arts.map(a => `<div class="fp-item article" draggable="${canEdit}" ondragstart="event.stopPropagation();event.dataTransfer.setData('text/plain','article:${a.id}')" title="${esc(a.title)}">${canEdit ? `<span onclick="event.stopPropagation();fpUnplace('article',${a.id})" style="cursor:pointer;color:#b91c1c;font-weight:700">✕</span> ` : ''}✍ ${esc(a.title.slice(0, 22))}</div>`).join('')}
 </div></div>`;
 }
@@ -470,6 +471,163 @@ if (orient !== (a.layout_orient || null)) {
 toast('✓ המודעה עודכנה');
 _fpPaint();
 });
+}
+
+/* ===== שינוי גודל מודעה מהפלטפלן (📐) =====
+   בלי להוריד ולהכניס מחדש: הלקוח, הקובץ, העמוד והסטטוס נשארים; משתנה הגודל,
+   והמחיר מתעדכן רק כשזה ברור. כלל הכסף:
+   · מודעה רגילה שמחירה לפי המחירון → מחיר המחירון של הגודל החדש (כולל אחוז סוג הגיליון),
+     וההנחה הקבועה של הלקוח מחושבת מחדש. מחיר שהוזן ידנית → שאלה.
+   · מודעה שכבר חויבה (חיוב קיים / "חשבונית הופקה" / שולם) → הגודל משתנה, הכסף לא נוגעים.
+   · מודעה מחבילה → העברה לחבילה בגודל החדש אם יש, הוצאה מהחבילה, או גודל בלבד — לבחירה.
+   לא יוצר ולא משנה חיוב או מסמך. */
+let _fpRz = null;
+
+function _fpRzListPrice(item) {
+  if (!item) return 0;
+  let p = Number(item.price) || 0;
+  const pct = (_fpIssue && typeof issueTypePct === 'function') ? issueTypePct(_fpIssue.issue_type) : 100;
+  if (pct !== 100 && p > 0) p = Math.round(p * pct / 100);
+  return p;
+}
+function _fpRzFixedDisc(custId, price) {
+  return typeof custFixedDiscountAmount === 'function' ? custFixedDiscountAmount(custId, price) : 0;
+}
+function _fpRzClose() { document.getElementById('viewBack').classList.remove('open'); _fpRz = null; }
+
+window.fpResizeAd = function (id) {
+  if (!['admin', 'editor'].includes(profile.role)) return;
+  if (_alBusyGuard()) return;
+  const a = _fpAds.find(x => x.id === id); if (!a) return;
+  const sizes = cache.priceList || [];
+  if (!sizes.length) { toast('אין גדלים במחירון', true); return; }
+  _fpRz = { id };
+  const cur = sizes.find(p => p.id === a.price_item_id);
+  const show = canSeePrices();
+  const others = a.page_number ? _fpAds.filter(x => x.page_number === a.page_number && x.id !== a.id).reduce((s, x) => s + _adFraction(x), 0) : null;
+  const btns = sizes.map(p => {
+    const isCur = p.id === a.price_item_id;
+    let fillTxt = '';
+    if (others != null) {
+      const f = Math.round((others + _adFraction({ ...a, price_item_id: p.id })) * 100);
+      fillTxt = ` · עמוד ${a.page_number}: ${f}%${f > 101 ? ' ⚠' : ''}`;
+    }
+    return `<button class="btn ${isCur ? '' : 'btn-ghost'}" style="display:block;width:100%;text-align:start;margin-bottom:6px${isCur ? ';outline:2px solid var(--brand)' : ''}" ${isCur ? 'disabled' : `onclick="_fpRzPick(${p.id})"`}>
+<b>${esc(p.name)}</b>${isCur ? ' <span class="pill">הגודל הנוכחי</span>' : ''}<span class="muted" style="font-size:.8rem">${show ? ' · ' + money(_fpRzListPrice(p)) : ''}${fillTxt}</span></button>`;
+  }).join('');
+  document.getElementById('viewModal').innerHTML = `
+<h3>📐 שינוי גודל — ${esc(_adLabel(a))}</h3>
+<p class="muted" style="font-size:.83rem">גודל נוכחי: <b>${esc(cur ? cur.name : '—')}</b>${show ? ' · מחיר במודעה ' + money(Math.max(0, (Number(a.price) || 0) - (Number(a.discount) || 0))) : ''}. הלקוח, הקובץ, העמוד והסטטוס נשארים.</p>
+<div id="fpRzBody">${btns}</div>
+<div class="m-actions" style="margin-top:10px"><button class="btn btn-ghost" onclick="_fpRzClose()">ביטול</button></div>`;
+  document.getElementById('viewBack').classList.add('open');
+};
+
+window._fpRzPick = async function (newId) {
+  if (!_fpRz) return;
+  const a = _fpAds.find(x => x.id === _fpRz.id); if (!a) { _fpRzClose(); return; }
+  const sizes = cache.priceList || [];
+  const oldItem = sizes.find(p => p.id === a.price_item_id), newItem = sizes.find(p => p.id === newId);
+  if (!newItem) return;
+  const body = document.getElementById('fpRzBody');
+  if (body) body.innerHTML = '<p class="muted">בודק חיובים וחבילות…</p>';
+  // האם כבר יש חיוב/חשבונית על המודעה
+  let charges = [];
+  try { charges = ((await db.from('charges').select('id,status,amount').eq('ad_id', a.id)).data || []).filter(c => !['cancelled', 'lost'].includes(c.status)); } catch (e) { }
+  let ct = null;
+  if (a.contract_id) { try { ct = ((await db.from('contracts').select('*').eq('id', a.contract_id).limit(1)).data || [])[0] || null; } catch (e) { } }
+  const curPrice = Number(a.price) || 0, curDisc = Number(a.discount) || 0;
+  const newList = _fpRzListPrice(newItem);
+  const newDisc = _fpRzFixedDisc(a.customer_id, newList);
+  // ההנחה: אם היא ההנחה הקבועה של הלקוח — מחושבת מחדש; אחרת נשארת (עד גובה המחיר)
+  const discFor = (price) => (Math.abs(curDisc - _fpRzFixedDisc(a.customer_id, curPrice)) < 0.01) ? _fpRzFixedDisc(a.customer_id, price) : Math.min(curDisc, price);
+  _fpRz.newId = newId;
+  _fpRz.opts = {};
+  const opts = [];
+  const nm = (it) => esc(it ? it.name : '—');
+  const show = canSeePrices();
+  const sizeOnly = { key: 'size', label: `שנה גודל בלבד (המחיר נשאר${show ? ' ' + money(curPrice - curDisc) : ''})`, upd: { price_item_id: newId } };
+  let intro = '';
+
+  if (a.is_system) {
+    // תוכן מערכת — בלי כסף
+    return _fpRzApply(a, { price_item_id: newId }, `גודל: ${oldItem ? oldItem.name : '—'} → ${newItem.name}`);
+  }
+  const billed = charges.length > 0 || ['invoiced', 'paid'].includes(a.deal_stage);
+  const prepaidPkg = ct && ct.prepaid;
+
+  if (ct && ct.price_item_id === newId) {
+    // חזרה לגודל של החבילה — הכסף לפי החבילה, לא נוגעים
+    return _fpRzApply(a, { price_item_id: newId }, `גודל: ${oldItem ? oldItem.name : '—'} → ${newItem.name} (גודל החבילה)`);
+  }
+  if (ct) {
+    // מודעה מחבילה בגודל אחר
+    let alt = [];
+    try { alt = (typeof packagesWithRemaining === 'function' ? await packagesWithRemaining(a.customer_id) : []).filter(p => p.ct.id !== ct.id && p.ct.price_item_id === newId); } catch (e) { }
+    intro = `המודעה שייכת לחבילה <b>${nm(sizes.find(p => p.id === ct.price_item_id))} × ${ct.total_inserts || '?'}</b>${prepaidPkg ? ' שחויבה מראש' : ''}.${charges.length ? ' כבר יש עליה חיוב.' : ''}`;
+    if (alt.length) {
+      const t = alt[0].ct;
+      const per = Number(t.total_inserts) ? Math.round(Number(t.total_price) / Number(t.total_inserts) * 100) / 100 : 0;
+      const upd = { price_item_id: newId, contract_id: t.id };
+      if (!charges.length && !t.prepaid && per > 0) { upd.price = per; upd.discount = 0; }
+      if (!charges.length && prepaidPkg && !t.prepaid && a.deal_stage === 'invoiced') upd.deal_stage = null;
+      opts.push({ key: 'move', label: `להעביר לחבילת ${nm(newItem)} (נותרו ${alt[0].left} מתוך ${alt[0].total})${show && upd.price != null ? ' · ' + money(upd.price) : ''}`, upd, pkgTo: t });
+    }
+    if (!charges.length) {
+      const upd = { price_item_id: newId, contract_id: null, price: newList, discount: newDisc };
+      if (prepaidPkg && a.deal_stage === 'invoiced') upd.deal_stage = null;
+      opts.push({ key: 'out', label: `להוציא מהחבילה ולחייב לפי המחירון${show ? ' · ' + money(newList - newDisc) : ''} (יחידה חוזרת לחבילה)`, upd });
+    }
+    opts.push({ key: 'size', label: 'להשאיר בחבילה ולשנות גודל בלבד (בלי שינוי בכסף)', upd: { price_item_id: newId } });
+  } else if (billed) {
+    intro = `על המודעה כבר ${charges.length ? 'נוצר חיוב' : 'מסומן שהופקה חשבונית / שולם'}. הגודל ישתנה, אבל המחיר והחיוב לא ייגעו — הפרש (חיוב נוסף או זיכוי) נשאר בטיפולך.`;
+    opts.push(sizeOnly);
+  } else {
+    const oldList = _fpRzListPrice(oldItem);
+    const followsList = !!oldItem && Math.abs(curPrice - oldList) < 0.01;
+    if (followsList || curPrice === 0 && !oldItem) {
+      // מחיר לפי המחירון — עדכון אוטומטי, בלי שאלה
+      return _fpRzApply(a, { price_item_id: newId, price: newList, discount: discFor(newList) },
+        `גודל: ${oldItem ? oldItem.name : '—'} → ${newItem.name} · מחיר ₪${curPrice - curDisc} → ₪${newList - discFor(newList)}`);
+    }
+    intro = `המחיר במודעה${show ? ' (' + money(curPrice) + ')' : ''} שונה ממחיר המחירון של הגודל הקודם — כנראה הוזן ידנית.`;
+    opts.push({ key: 'list', label: `לעדכן למחיר המחירון של ${nm(newItem)}${show ? ' · ' + money(newList - discFor(newList)) : ''}`, upd: { price_item_id: newId, price: newList, discount: discFor(newList) } });
+    opts.push(sizeOnly);
+  }
+  opts.forEach(o => { _fpRz.opts[o.key] = o; });
+  if (body) body.innerHTML = `
+<p style="font-size:.88rem;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:8px 10px">${intro}<br>גודל חדש: <b>${nm(newItem)}</b></p>
+${opts.map(o => `<button class="btn ${o.key === opts[0].key ? '' : 'btn-ghost'}" style="display:block;width:100%;text-align:start;margin-bottom:6px" onclick="_fpRzChoose('${o.key}')">${o.label}</button>`).join('')}`;
+};
+
+window._fpRzChoose = async function (key) {
+  if (!_fpRz || !_fpRz.opts || !_fpRz.opts[key]) return;
+  const a = _fpAds.find(x => x.id === _fpRz.id); if (!a) { _fpRzClose(); return; }
+  const o = _fpRz.opts[key];
+  const sizes = cache.priceList || [];
+  const oldItem = sizes.find(p => p.id === a.price_item_id), newItem = sizes.find(p => p.id === _fpRz.newId);
+  let note = `גודל: ${oldItem ? oldItem.name : '—'} → ${newItem ? newItem.name : '—'}`;
+  if (o.upd.price != null) note += ` · מחיר ₪${(Number(a.price) || 0) - (Number(a.discount) || 0)} → ₪${o.upd.price - (o.upd.discount || 0)}`;
+  if (key === 'move') note += ' · הועברה לחבילה בגודל החדש';
+  if (key === 'out') note += ' · הוצאה מהחבילה';
+  await _fpRzApply(a, o.upd, note, o.pkgTo);
+};
+
+async function _fpRzApply(a, upd, note, pkgTo) {
+  try {
+    await run(db.from('ads').update(upd).eq('id', a.id));
+  } catch (e) { return; }
+  Object.assign(a, upd);
+  if (pkgTo && pkgTo.prepaid && typeof pkgMarkPrepaidAds === 'function') {
+    const n = await pkgMarkPrepaidAds(pkgTo.id, [a.id]);
+    if (n) a.deal_stage = 'invoiced';
+  }
+  try { await addInteraction('ad', a.id, '📐 ' + note + ' (מהפלטפלן)'); } catch (e) { }
+  _fpRzClose();
+  let warn = '';
+  if (a.page_number && _pageFill(a.page_number) > 1.01) warn = ` · ⚠ עמוד ${a.page_number} מעל 100%`;
+  toast('✓ ' + note + warn, !!warn);
+  _fpPaint();
 }
 
 /* רשימת מודעות מהגיליון הקודם — עם הוספה מהירה לגיליון הנוכחי (חזרת מפרסמים קבועים) */
