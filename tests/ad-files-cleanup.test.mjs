@@ -64,13 +64,15 @@ assert.ok(/const clips = \[\];/.test(fetchFn));
 const ps = readFileSync(new URL('../js/prospects.js', import.meta.url), 'utf8');
 assert.ok(/from\('prospects'\)\.delete\(\)\.eq\('id', id\)/.test(ps));
 assert.ok(!/id: 'converted'/.test(ps), 'לשונית "הועברו ללידים" הוסרה');
-assert.ok(!/id: 'filtered'/.test(ps), 'לשונית "סוננו" הוסרה');
-assert.ok(/if \(status === 'filtered'\) \{ s\.stats\.filtered\+\+; return; \}/.test(ps), 'מפרסם מסונן לא נשמר');
-assert.ok(/p\.status in \('converted', 'filtered'\)/.test(sql), 'מסוננים ומועברים נמחקים מיד');
+assert.ok(/id: 'filtered', t: 'סוננו'/.test(ps), 'לשונית "סוננו" קיימת');
+assert.ok(!/s\.stats\.filtered\+\+; return;/.test(ps), 'מפרסם מסונן נשמר');
+assert.ok(/unknown: '❓ מיקום לא ידוע'/.test(ps), 'תווית מיקום לא ידוע');
+assert.ok(/p\.status = 'converted' or p\.created_at/.test(sql), 'מועברים נמחקים מיד; מסוננים אחרי 30 יום');
+assert.ok(!/'converted', 'filtered'/.test(sql), 'מסוננים לא נמחקים מיד — הם בלשונית "סוננו"');
 
 // "לא רלוונטי" נשאר כרשומה בלי צילום
 assert.ok(/p\.status <> 'rejected'/.test(sql), 'שורת לא רלוונטי לא נמחקת');
-assert.ok(/'converted', 'filtered', 'rejected'\) or p\.created_at/.test(sql), 'הצילום של לא רלוונטי נמחק');
+assert.ok(/'converted', 'rejected'\) or p\.created_at/.test(sql), 'הצילום של לא רלוונטי נמחק');
 assert.ok(/update\(\{ image_path: null \}\)/.test(ts), 'מנקים את הקישור לצילום שנמחק');
 
 // סינון מהודק: לוח/קטנות, ותחומים שנלמדו מ"לא רלוונטי"
@@ -91,7 +93,7 @@ assert.ok(ex.list.includes('הובלות') && ex.list.includes('דרושים'));
 assert.ok(!ex.list.includes('גיוס עובדים'), 'רשימת "לא לסנן" גוברת על הלמידה');
 const ea = readFileSync(new URL('../supabase/functions/extract-advertisers/index.ts', import.meta.url), 'utf8');
 assert.ok(/buildSystem\(paperName, region, contentRules, excludeFields\)/.test(ea));
-assert.ok(/נותן שירות מקומי[^\n]*far/.test(ea), 'נותן שירות בלי מיקום נחשב רחוק');
+assert.ok(/'far', 'unknown'\]/.test(ea) && /אחרת unknown/.test(ea), 'בלי מיקום → מיקום לא ידוע, לא רחוק');
 
 // הרשימה נשלפת בעמודים (השרת מחזיר עד 1000 שורות בקריאה)
 assert.ok(/\.range\(from, from \+ PAGE - 1\)/.test(ts) && /const PAGE = 1000;/.test(ts), 'שליפה בעמודים');
