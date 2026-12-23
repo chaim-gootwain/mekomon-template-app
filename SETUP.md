@@ -63,6 +63,21 @@
 11. **רישום לסנכרון:** הוסף את שם המופע ל-matrix ב-`notify-instances.yml` שבתבנית,
     כדי שעדכוני תבנית עתידיים יגיעו אליו אוטומטית.
 
+## תפוצת הגיליון לקוראים במייל (Amazon SES) — רשות
+
+דף "מנויי הגיליון" (תפריט עיתון, מנהל בלבד): רשימת מנויים, שליחת הגיליון בלחיצה
+והסרה בלחיצה אחת. נפרד מ"דיוור הגליון" (send-issue, ג'ימייל ללקוחות).
+
+1. מיגרציה `migrations/2026-12-23_newsletter_subscribers.sql`.
+2. דומיין לעיתון, מאומת ב-Amazon SES (Easy DKIM: שלוש רשומות CNAME), עם רשומות
+   SPF ו-DMARC, ויציאה מ-sandbox (בקשת production access ב-SES).
+3. משתמש IAM עם הרשאת `ses:SendRawEmail` בלבד. ב-Supabase → Edge Functions → Secrets:
+   `AWS_SES_ACCESS_KEY_ID`, `AWS_SES_SECRET_ACCESS_KEY`, `AWS_SES_REGION`
+   (ברירת מחדל eu-central-1), ורשות `AWS_SES_MAX_RATE` (ברירת מחדל 8 לשנייה).
+4. בדף: כתובת שולח על הדומיין, נוסח, מייל בדיקה, ואז הדלקת המתג.
+פונקציות: `newsletter-send` (מנהל) ו-`newsletter-public` (ציבורית: הסרה וקריאה).
+לא שולח בשבת. אין שליחה כפולה: יומן `newsletter_sends` לכל גיליון × מנוי.
+
 ## בדיקת בריאות (לפני מסירה ללקוח)
 
 - כל Edge Function עונה ל-OPTIONS ב-200.
