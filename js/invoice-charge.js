@@ -72,6 +72,38 @@ async function _icAlreadyDone(cid, ref) {
   return false;
 }
 
+/* חובות פתוחים של מסמך (לפי תג #doc) */
+async function _icOpenChargesFor(cid, ref) {
+  if (!ref) return [];
+  try {
+    const rows = (await db.from('charges').select('id,amount,notes,status').eq('customer_id', cid)
+      .in('status', ['pending', 'invoiced', 'partial', 'overdue']).ilike('notes', '%#doc:' + ref + '%')).data || [];
+    const open = rows.filter(r => _icHasDocTag(r.notes, ref));
+    if (!open.length) return [];
+    const paid = (await db.from('payments').select('charge_id,amount').in('charge_id', open.map(r => r.id))).data || [];
+    return open.map(r => ({ ...r, paid: paid.filter(p => p.charge_id === r.id).reduce((s, p) => s + (Number(p.amount) || 0), 0) }));
+  } catch (e) { return []; }
+}
+/* זיכוי חלקי — כמה להקטין מכל חוב פתוח, ומה נשאר לשורת זיכוי. פונקציה טהורה.
+   חוב לא יורד מתחת למה שכבר שולם עליו; חוב שירד ל-0 מבוטל, וחוב שירד
+   עד מה ששולם עליו מסומן "שולם". */
+function _icPartialCreditPlan(total, openCharges) {
+  let left = Math.round((Number(total) || 0) * 100) / 100;
+  const updates = [];
+  for (const ch of (openCharges || [])) {
+    if (!(left > 0.001)) break;
+    const amt = Number(ch.amount) || 0, paid = Number(ch.paid) || 0;
+    const room = Math.round((amt - paid) * 100) / 100;
+    if (!(room > 0.001)) continue;
+    const cut = Math.min(room, left);
+    const newAmt = Math.round((amt - cut) * 100) / 100;
+    const status = newAmt < 0.005 ? 'cancelled' : (paid > 0.001 && newAmt - paid < 0.005 ? 'paid' : null);
+    updates.push({ id: ch.id, amount: newAmt, status, notes: ch.notes });
+    left = Math.round((left - cut) * 100) / 100;
+  }
+  return { updates, leftover: left };
+}
+
 /* הפונקציה הראשית — נקראת מ-invCall אחרי הפקה מוצלחת */
 async function applyInvoiceToLedger(body, doc) {
   try {
@@ -98,6 +130,29 @@ async function applyInvoiceToLedger(body, doc) {
     const heKind = (typeof DOC_KIND_HE !== 'undefined' && DOC_KIND_HE[kind]) || kind;
     const tag = ref ? (' #doc:' + ref) : '';
     const baseDesc = heKind + (docNum ? ' ' + docNum : '') + (body.comment ? ' — ' + body.comment : '');
+
+    if (IC_CREDIT_KINDS.includes(kind) && body.partial_credit) {
+      // זיכוי חלקי: המסמך המקורי נשאר בתוקף. אם יש לו חוב פתוח — מקטינים אותו
+      // בסכום הזיכוי; מה שנשאר (או כשהמסמך כבר שולם) נרשם כשורת זיכוי שלילית.
+      const plan = _icPartialCreditPlan(total, await _icOpenChargesFor(cid, body.partial_ref));
+      for (const u of plan.updates) {
+        const { error: _ue } = await db.from('charges').update({
+          amount: u.amount, ...(u.status ? { status: u.status } : {}),
+          notes: (u.notes || '') + ' · הוקטן בזיכוי חלקי' + (docNum ? ' ' + docNum : '') + tag,
+        }).eq('id', u.id);
+        if (_ue) throw _ue;
+      }
+      if (plan.leftover > 0.001) {
+        const { error: _ie } = await db.from('charges').insert({
+          customer_id: cid, amount: -plan.leftover,
+          description: 'זיכוי חלקי' + (docNum ? ' ' + docNum : '') + (body.partial_ref ? ' (למסמך ' + body.partial_ref + ')' : ''),
+          issued_date: _iDate, due_date: today(), status: 'paid',
+          invoice_number: docNum || null, agent_id: cust.agent_id || null, notes: 'זיכוי חלקי מחשבונית' + tag,
+        });
+        if (_ie) throw _ie;
+      }
+      return { credited: total, partial: true };
+    }
 
     if (IC_CREDIT_KINDS.includes(kind)) {
       // זיכוי / ביטול. אם החיוב המקורי עדיין פתוח — מבטלים אותו ישירות, כך
