@@ -325,9 +325,11 @@ async function _pvAddDo(adId) {
 
 /* גיליון שכבר פורסם (סומן "פורסם" לפני האימות): מודעה שנוספה, הוזזה או נשארה משובצת
    בעמוד אחרי הפרסום המרוכז נשארת "שובצה" — בלי סימון "פורסמה" ובלי חיוב (בדיקה 22.12.2026:
-   52 מודעות כאלה בגיליונות 302–317). כאן, בסיום האימות, מוצע לסמן אותן כפורסמו — באישור.
-   הסימון עובר דרך route_ad('publish'), כמו בפרסום המרוכז, כך שהחיוב נוצר באותו מסלול,
+   52 מודעות כאלה בגיליונות 302–317). כאן, בסיום האימות, הן מסומנות כפורסמו אוטומטית,
+   בלי שאלה: מה שאומת כמודפס — פורסם (החלטת חיים, 24.12.2026).
+   הסימון עובר דרך route_ad('publish'), כמו בפרסום המרוכז, כך שהחיוב בכרטסת נוצר באותו מסלול,
    ומודעה שכבר חויבה/שולמה או שייכת לחבילה ששולמה מראש לא מקבלת חיוב נוסף.
+   לא מופקת כאן חשבונית ולא נשלח מייל — הפקת החשבוניות נשארת בחלון הבחירה שאחרי האימות.
    מודעה בלי עמוד (סומנה "לא הודפס") לא נוגעים בה. */
 async function _pvPublishLate(issue) {
   try {
@@ -337,14 +339,11 @@ async function _pvPublishLate(issue) {
     const ads = ((await db.from('ads').select('id,customer_id,status,page_number,price,discount,deal_stage')
       .eq('issue_id', issue.id).in('status', ['placed', 'approved']).gt('page_number', 0)).data || []);
     if (!ads.length) return '';
-    const net = a => Math.max(0, (Number(a.price) || 0) - (Number(a.discount) || 0));
-    const toBill = ads.filter(a => !['invoiced', 'paid'].includes(a.deal_stage));
-    const sum = toBill.reduce((s, a) => s + net(a), 0);
+    // סכום החיובים שנוצרו בפועל: חיובים של המודעות האלה אחרי הסימון, פחות מה שהיה לפני
+    const ids = ads.map(a => a.id);
+    const chargeSum = async () => (((await db.from('charges').select('id,amount').in('ad_id', ids)).data) || []);
+    const before = new Set((await chargeSum()).map(c => c.id));
     const names = [...new Set(ads.map(a => nameOf('customers', a.customer_id)).filter(Boolean))].slice(0, 8).join(', ');
-    if (!confirm(`${ads.length} מודעות הודפסו בגיליון ${issue.issue_number} אבל לא סומנו "פורסמה" (${names}).\n` +
-      `לסמן אותן כפורסמו?` + (sum ? `\nייווצרו חיובים בכרטסת בסך ${money(sum)} (לפני מע"מ). לא תופק חשבונית.` : '\nלא ייווצר חיוב חדש — הן כבר חויבו או ללא מחיר.'))) {
-      return `${ads.length} מודעות שהודפסו נשארו "שובצה" — לא סומנו כפורסמו.`;
-    }
     let ok = 0; const fail = [];
     for (const a of ads) {
       try {
@@ -354,7 +353,11 @@ async function _pvPublishLate(issue) {
         ok++;
       } catch (e) { fail.push(nameOf('customers', a.customer_id) || ('#' + a.id)); console.error('pv publish late', a.id, e); }
     }
-    return `✓ ${ok} מודעות שהודפסו סומנו כפורסמו` + (fail.length ? ` · נכשלו: ${esc(fail.join(', '))}` : '') + '.';
+    let sum = 0;
+    try { sum = (await chargeSum()).filter(c => !before.has(c.id)).reduce((t, c) => t + (Number(c.amount) || 0), 0); } catch (e) { }
+    return `✓ ${ok} מודעות שהודפסו סומנו כפורסמו (${esc(names)})` +
+      (sum ? ` · נוצרו חיובים בכרטסת בסך ${money(sum)} לפני מע"מ, בלי חשבונית` : '') +
+      (fail.length ? ` · נכשלו: ${esc(fail.join(', '))}` : '') + '.';
   } catch (e) { console.error('pv publish late', e); return ''; }
 }
 
