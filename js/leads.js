@@ -243,6 +243,9 @@ function leadsDrawTable(area, rows) {
 /* --- תפיסת ליד מהמאגר (אטומי בשרת — מונע שני סוכנים על אותו ליד) --- */
 async function leadClaim(id) {
   try {
+    // ליד במאגר שהשם שלו כבר קיים אצל סוכן אחר ("בוטיק ברמה", 24.12.2026) — לא נתפס פעמיים
+    const _l = _leads.find(x => x.id === id);
+    if (_l && _l.name) await crossAgentGuard({ name: _l.name }, 'ליד', id);
     await run(db.rpc('claim_lead', { p_lead_id: id }));
     await addInteraction('lead', id, 'הליד נתפס על ידי הסוכן');
     const l = _leads.find(x => x.id === id);
@@ -430,7 +433,7 @@ async function customerSameName(name) {
 }
 /* מפתח שם להשוואה מהירה ברשימות גדולות — סט המילים, ממוין */
 function leadNameKey(n) { return leadNameWords(n).sort().join(' '); }
-async function otherAgentSameName(name) {
+async function otherAgentSameName(name, excludeLeadId) {
   const words = leadNameWords(name);
   if (!words.length) return null;
   const me = myAgentId();
@@ -441,15 +444,15 @@ async function otherAgentSameName(name) {
   try {
     // מועמדים לפי כל המילים (לא רק הארוכה — "הקשר שלנו" לא נמצא כשחיפשו רק "בטלפון")
     const ws = [...new Set(words)].slice(0, 8).filter(w => !/[,()%*]/.test(w));
-    const { data } = await db.from('leads').select('name,agent_id,status').or(ws.map(w => 'name.ilike.%' + w + '%').join(',')).limit(300);
-    const l = (data || []).find(x => !['won', 'lost'].includes(x.status) && x.agent_id !== me && _nameStrongMatch(x.name, name));
+    const { data } = await db.from('leads').select('id,name,agent_id,status').or(ws.map(w => 'name.ilike.%' + w + '%').join(',')).limit(300);
+    const l = (data || []).find(x => x.id !== excludeLeadId && !['won', 'lost'].includes(x.status) && x.agent_id !== me && _nameStrongMatch(x.name, name));
     if (l) return { kind: 'ליד', name: l.name, agent: l.agent_id ? ((cache.agents.find(a => a.id === l.agent_id) || {}).name || 'סוכן אחר') : 'מאגר ללא שיוך' };
   } catch (e) { /* בלי לידים — רק בדיקת לקוחות */ }
   return null;
 }
 /* שער כפילות מול סוכן אחר (שם זהה / טלפון): סוכן — חסימה; מנהל — אישור.
    זורק שגיאה כשנחסם (הטופס נשאר פתוח). */
-async function crossAgentGuard(rec, what) {
+async function crossAgentGuard(rec, what, excludeLeadId) {
   if (rec.phone) {
     const dups = await run(db.rpc('check_duplicate_phone', { p_phone: rec.phone }));
     const d = (dups || []).find(x => !x.mine && !x.unassigned);
@@ -459,7 +462,7 @@ async function crossAgentGuard(rec, what) {
       if (!confirm(`שים לב: הטלפון כבר קיים אצל ${kind} "${d.name}" של סוכן אחר.\nלהמשיך בכל זאת?`)) throw new Error('duplicate-other-cancel');
     }
   }
-  const n = await otherAgentSameName(rec.name);
+  const n = await otherAgentSameName(rec.name, excludeLeadId);
   if (n) {
     if (isSales()) { showOops(`אופססס! 🤚<br>${n.kind} בשם "${esc(n.name)}" כבר קיים אצל ${esc(n.agent)}.<br><b>לא ניתן להזין את ה${what}.</b> אם זה עסק אחר — פנה למנהל.`); throw new Error('duplicate-name-other'); }
     if (!confirm(`שים לב: ${n.kind} בשם "${n.name}" כבר קיים אצל ${n.agent}.\nלהמשיך בכל זאת?`)) throw new Error('duplicate-name-cancel');
@@ -725,6 +728,8 @@ function leadEdit(id) {
   const l = _leads.find(x => x.id === id);
   document.getElementById('viewBack').classList.remove('open');
   openForm('עריכת ליד — ' + l.name, LEAD_FIELDS(), l, async (rec) => {
+    // שם שהשתנה — אותה בדיקת "כבר קיים אצל סוכן אחר" כמו בליד חדש
+    if ((rec.name || '').trim() && (rec.name || '').trim() !== (l.name || '').trim()) await crossAgentGuard({ name: rec.name }, 'ליד', id);
     // טלפון שהשתנה — דרך leadPhoneSave (בדיקת כפילות + תיעוד)
     const newPhone = (rec.phone || '').trim();
     if (newPhone && newPhone !== (l.phone || '')) {
@@ -890,10 +895,11 @@ async function leadsImport() {
   if (!rows.length) { toast('הקובץ ריק או שאין שורת כותרות', true); return; }
 
   const [exLeads, exCustomers] = await Promise.all([
-    runAll((f, t) => db.from('leads').select('phone').order('id').range(f, t)),
+    runAll((f, t) => db.from('leads').select('phone,name').order('id').range(f, t)),
     runAll((f, t) => db.from('customers').select('phone,name').order('id').range(f, t)),
   ]);
   const custNames = new Set(exCustomers.map(c => leadNameKey(c.name)).filter(Boolean)); // כבר לקוח — לא ליד
+  const leadNames = new Set(exLeads.map(l => leadNameKey(l.name)).filter(Boolean)); // כבר ליד (של כל סוכן / מאגר) — לא שוב
   // נרמול טלפון (9 ספרות אחרונות) — 050-1234567 ו-0501234567 הם אותו מספר
   const _phKey = p => String(p || '').replace(/\D/g, '').slice(-9);
   const knownPhones = new Set([...exLeads, ...exCustomers].map(x => _phKey(x.phone)).filter(k => k.length >= 7));
@@ -906,7 +912,8 @@ async function leadsImport() {
     const phone = pickField(row, ['טלפון', 'נייד', 'פלאפון', 'סלולרי', 'phone']);
     const phKey = _phKey(phone);
     if (phKey.length >= 7 && knownPhones.has(phKey)) { skipped.push(name); continue; }
-    if (custNames.has(leadNameKey(name))) { skipped.push(name); continue; }
+    if (custNames.has(leadNameKey(name)) || leadNames.has(leadNameKey(name))) { skipped.push(name); continue; }
+    leadNames.add(leadNameKey(name)); // כפילות בתוך הקובץ
     toInsert.push({
       name, phone,
       email: pickField(row, ['אימייל', 'מייל', 'email']),
@@ -930,7 +937,7 @@ async function leadsImport() {
       (similar.length > 8 ? `\n... ועוד ${similar.length - 8}` : '')
     : '';
   if (!confirm(`נמצאו ${toInsert.length} לידים חדשים לייבוא` +
-    (skipped.length ? `\n(${skipped.length} דולגו — טלפון קיים או בלי שם)` : '') + simTxt + '\n\nלהמשיך?')) return;
+    (skipped.length ? `\n(${skipped.length} דולגו — טלפון/שם קיים או בלי שם)` : '') + simTxt + '\n\nלהמשיך?')) return;
 
   for (let i = 0; i < toInsert.length; i += 50)
     await run(db.from('leads').insert(toInsert.slice(i, i + 50)));
