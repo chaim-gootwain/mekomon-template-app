@@ -202,6 +202,14 @@ el.innerHTML = `
 <input type="checkbox" id="setTel" ${telephonyOn() ? 'checked' : ''} onchange="telephonySave(this.checked)" style="width:18px;height:18px">
 טלפוניה פעילה (מציגה כפתורי חייגן 📞)
 </label>
+<label style="display:flex;gap:8px;align-items:center;margin-top:8px">
+חיוג דרך:
+<select id="setDialProv" onchange="dialProviderSave(this.value)" style="width:auto">
+<option value="voicenter" ${dialProvider() === 'voicenter' ? 'selected' : ''}>Voicenter</option>
+<option value="technoline" ${dialProvider() === 'technoline' ? 'selected' : ''}>טכנוליין</option>
+</select>
+</label>
+<p class="muted" style="font-size:.78rem;margin-top:4px">בטכנוליין: שלוחת כל סוכן נקבעת במסך "סוכנים" (שלוחה טכנוליין), והסוכן עונה ב-Zoiper.</p>
 </div>
 
 <div class="card card-pad">
@@ -324,6 +332,13 @@ async function telephonySave(on) {
 await run(db.from('settings').upsert({ key: 'telephony_enabled', value: on ? '1' : '0' }));
 cache.settings.telephony_enabled = on ? '1' : '0';
 toast(on ? 'טלפוניה הופעלה' : 'טלפוניה כובתה');
+}
+
+async function dialProviderSave(v) {
+const val = v === 'technoline' ? 'technoline' : 'voicenter';
+await run(db.from('settings').upsert({ key: 'dial_provider', value: val }));
+cache.settings.dial_provider = val;
+toast(val === 'technoline' ? 'החיוג יעבור דרך טכנוליין' : 'החיוג יעבור דרך Voicenter');
 }
 
 async function aiInsightsSave(on) {
