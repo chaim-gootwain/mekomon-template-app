@@ -245,7 +245,7 @@ async function leadClaim(id) {
   try {
     // ליד במאגר שהשם שלו כבר קיים אצל סוכן אחר ("בוטיק ברמה", 24.12.2026) — לא נתפס פעמיים
     const _l = _leads.find(x => x.id === id);
-    if (_l && _l.name) await crossAgentGuard({ name: _l.name }, 'ליד', id);
+    if (_l && _l.name) { await leadIsCustomerGuard(_l.name); await crossAgentGuard({ name: _l.name }, 'ליד', id); }
     await run(db.rpc('claim_lead', { p_lead_id: id }));
     await addInteraction('lead', id, 'הליד נתפס על ידי הסוכן');
     const l = _leads.find(x => x.id === id);
@@ -449,6 +449,14 @@ async function otherAgentSameName(name, excludeLeadId) {
     if (l) return { kind: 'ליד', name: l.name, agent: l.agent_id ? ((cache.agents.find(a => a.id === l.agent_id) || {}).name || 'סוכן אחר') : 'מאגר ללא שיוך' };
   } catch (e) { /* בלי לידים — רק בדיקת לקוחות */ }
   return null;
+}
+/* "כבר לקוח במערכת" (שם זהה/מוכל, של כל סוכן — גם שלי): סוכן — חסימה; מנהל — אישור.
+   משותף לליד חדש, עריכת שם ותפיסה מהמאגר. */
+async function leadIsCustomerGuard(name) {
+  const c = await customerSameName(name);
+  if (!c) return;
+  if (isSales()) { showOops(`"${esc(c.name)}" כבר לקוח במערכת${c.agent ? ' (אצל ' + esc(c.agent) + ')' : ''}.<br><b>לא פותחים עליו ליד.</b>`); throw new Error('lead-is-customer'); }
+  if (!confirm(`"${c.name}" כבר לקוח במערכת${c.agent ? ' (אצל ' + c.agent + ')' : ''}.\nלהמשיך בכל זאת?`)) throw new Error('lead-is-customer-cancel');
 }
 /* שער כפילות מול סוכן אחר (שם זהה / טלפון): סוכן — חסימה; מנהל — אישור.
    זורק שגיאה כשנחסם (הטופס נשאר פתוח). */
@@ -729,7 +737,7 @@ function leadEdit(id) {
   document.getElementById('viewBack').classList.remove('open');
   openForm('עריכת ליד — ' + l.name, LEAD_FIELDS(), l, async (rec) => {
     // שם שהשתנה — אותה בדיקת "כבר קיים אצל סוכן אחר" כמו בליד חדש
-    if ((rec.name || '').trim() && (rec.name || '').trim() !== (l.name || '').trim()) await crossAgentGuard({ name: rec.name }, 'ליד', id);
+    if ((rec.name || '').trim() && (rec.name || '').trim() !== (l.name || '').trim()) { await leadIsCustomerGuard(rec.name); await crossAgentGuard({ name: rec.name }, 'ליד', id); }
     // טלפון שהשתנה — דרך leadPhoneSave (בדיקת כפילות + תיעוד)
     const newPhone = (rec.phone || '').trim();
     if (newPhone && newPhone !== (l.phone || '')) {
