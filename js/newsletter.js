@@ -94,6 +94,8 @@ ${_nlIssues.map(i => `<option value="${i.id}">גיליון ${i.issue_number}${i.
 <button class="btn btn-sm" onclick="nlSaveTmpl()">שמירת נוסח</button>
 </div>
 
+<div class="card card-pad" id="nlSignup" style="margin-bottom:14px"><b>הרשמה עצמית וכתובות שחוזרות</b><div class="muted" style="margin-top:6px">בודק...</div></div>
+
 <div class="card card-pad" style="margin-bottom:14px">
 <b>הוספת מנויים</b>
 <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
@@ -125,7 +127,7 @@ function nlDrawTable() {
   const q = _nlFilter.trim().toLowerCase();
   const rows = _nlSubs.filter(s => !q || (s.email || '').toLowerCase().includes(q) || (s.name || '').toLowerCase().includes(q))
     .slice().reverse();
-  const stLabel = { active: '<span style="color:var(--ok)">פעיל</span>', unsubscribed: '<span class="muted">הוסר</span>', bounced: '<span style="color:var(--err,#c00)">מייל חוזר</span>' };
+  const stLabel = { active: '<span style="color:var(--ok)">פעיל</span>', pending: '<span class="muted">ממתין לאישור במייל</span>', unsubscribed: '<span class="muted">הוסר</span>', bounced: '<span style="color:var(--err,#c00)">מייל חוזר</span>' };
   renderTable(box, rows.slice(0, 500), [
     { h: 'מייל', f: r => `<span dir="ltr">${esc(r.email)}</span>` },
     { h: 'שם', f: r => esc(r.name || '') },
@@ -167,6 +169,7 @@ async function nlIssueStatus() {
   if (c.pending || c.sending) parts.push(`⏳ ${(c.pending || 0) + (c.sending || 0)} ממתינים`);
   if (c.sent && data.not_yet) parts.push(`${data.not_yet} מנויים חדשים עוד לא קיבלו`);
   box.textContent = parts.join(' · ');
+  nlDrawSignup(data);
   const retry = document.getElementById('nlRetryBtn');
   if (retry) retry.classList.toggle('hidden', !c.failed);
   const sendBtn = document.getElementById('nlSendBtn');
@@ -317,3 +320,25 @@ function nlExport() {
     if (idx >= 0) NAV.splice(idx + 1, 0, item); else NAV.push(item);
   }
 })();
+
+// ---- הרשמה עצמית (דף ציבורי) + התראות מאמזון על מיילים שחזרו ----
+function nlDrawSignup(data) {
+  const box = document.getElementById('nlSignup'); if (!box || !data) return;
+  const link = data.signup_url || '';
+  box.innerHTML = `<b>הרשמה עצמית וכתובות שחוזרות</b>
+  <p class="muted" style="font-size:.85rem;margin-top:6px">קוראים נרשמים בעצמם בדף ציבורי. כל הרשמה מקבלת מייל אישור, והגיליון מתחיל להגיע רק אחרי שלוחצים עליו.
+  ${data.pending_signups ? `כרגע ${data.pending_signups} ממתינים לאישור.` : ''}</p>
+  ${link ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px">
+    <input readonly dir="ltr" value="${esc(link)}" style="flex:1;min-width:220px" onclick="this.select()">
+    <button class="btn btn-sm btn-ghost" onclick="nlCopy('${esc(link)}')">העתקה</button>
+    <a class="btn btn-sm btn-ghost" href="${esc(link)}" target="_blank" rel="noopener">פתיחה</a></div>
+    <p class="muted" style="font-size:.8rem;margin-top:4px">אפשר לשים את הקישור באתר, בגיליון המודפס או בקוד QR.</p>`
+    : '<p class="muted" style="font-size:.85rem">הקישור יופיע אחרי שכתובת המערכת תישמר (בכניסת מנהל).</p>'}
+  ${data.sns_url ? `<details style="margin-top:10px"><summary style="cursor:pointer;font-size:.88rem">כתובת להתראות מאמזון (מוגדרת פעם אחת)</summary>
+    <p class="muted" style="font-size:.8rem;margin:6px 0">ב-AWS: SNS → נושא חדש → מינוי מסוג HTTPS לכתובת הזאת, ואז ב-SES בזהות הדומיין → Notifications → Bounce ו-Complaint לאותו נושא.
+    מייל שחוזר לצמיתות יסומן "מייל חוזר", ותלונת ספאם תסיר את המנוי. לא לשתף את הכתובת.</p>
+    <input readonly dir="ltr" value="${esc(data.sns_url)}" style="width:100%;font-size:.75rem" onclick="this.select()"></details>` : ''}`;
+}
+function nlCopy(t) {
+  try { navigator.clipboard.writeText(t); toast('הקישור הועתק'); } catch (e) { prompt('להעתקה:', t); }
+}

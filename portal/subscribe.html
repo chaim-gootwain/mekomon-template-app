@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>@@PAPER_NAME@@ — הרשמה לגיליון במייל</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Assistant:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* דף ההרשמה העצמית לתפוצת הגיליון במייל.
+   ההרשמה נשמרת כ"ממתין לאישור" ונשלח מייל אישור (double opt-in).
+   אותו דף מקבל גם את קישור האישור מהמייל (?c=<token>). */
+:root { --brand:@@COLOR_BRAND@@; --brand-dark:@@COLOR_DARK@@; --bg:@@COLOR_BG@@; --muted:#64748b; }
+* { box-sizing:border-box; margin:0; padding:0; }
+body { font-family:'Assistant','Segoe UI',Arial,sans-serif; background:var(--bg); color:#1c2438; min-height:100vh; }
+.top { background:var(--brand-dark); color:#fff; padding:22px 16px; text-align:center; font-size:1.6rem; font-weight:800; }
+.wrap { max-width:520px; margin:0 auto; padding:24px 16px 60px; }
+.card { background:#fff; border-radius:14px; box-shadow:0 2px 12px rgba(29,39,101,.08); padding:26px 20px; }
+h2 { color:var(--brand-dark); font-size:1.25rem; margin-bottom:8px; text-align:center; }
+p { line-height:1.6; color:#334155; }
+.center { text-align:center; }
+label { display:block; font-weight:600; margin:14px 0 5px; }
+input { width:100%; border:1px solid #cfd6e4; border-radius:9px; padding:11px 12px; font-size:1rem; font-family:inherit; }
+input:focus { outline:2px solid var(--brand); border-color:transparent; }
+.hp { position:absolute; left:-9999px; width:1px; height:1px; overflow:hidden; }
+.btn { display:block; width:100%; background:var(--brand); color:#fff; border:none; border-radius:9px; padding:12px; font-size:1.05rem;
+  font-weight:700; font-family:inherit; cursor:pointer; margin-top:18px; }
+.btn:disabled { opacity:.6; }
+.small { font-size:.82rem; color:var(--muted); margin-top:12px; }
+.err { color:#b42318; font-size:.9rem; margin-top:10px; min-height:1.2em; }
+</style>
+</head>
+<body>
+<div class="top">@@PAPER_NAME@@</div>
+<div class="wrap"><div class="card" id="box">
+<h2>הגיליון של @@PAPER_NAME@@ במייל</h2>
+<p class="center">כל שבוע, ישר לתיבת הדואר. בחינם, ואפשר להסיר בכל רגע.</p>
+<form id="f" onsubmit="return sub(event)">
+<label for="em">מייל</label>
+<input id="em" type="email" dir="ltr" autocomplete="email" required maxlength="200">
+<label for="nm">שם (לא חובה)</label>
+<input id="nm" type="text" autocomplete="name" maxlength="80">
+<div class="hp" aria-hidden="true"><label>אתר<input id="website" tabindex="-1" autocomplete="off"></label></div>
+<button class="btn" id="go" type="submit">הרשמה</button>
+<div class="err" id="err"></div>
+<p class="small">אחרי ההרשמה יישלח אליכם מייל אישור. הגיליון יתחיל להגיע רק אחרי שתלחצו על הקישור שבו.</p>
+</form>
+</div></div>
+<script>
+'use strict';
+const FN = '@@SUPABASE_URL@@/functions/v1/newsletter-public';
+const box = document.getElementById('box');
+const configured = FN.indexOf('\x40\x40') !== 0 && !FN.startsWith('PASTE');
+const c = new URLSearchParams(location.search).get('c') || '';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function show(h, p) { box.innerHTML = '<h2>' + h + '</h2><p class="center">' + p + '</p>'; }
+
+if (!configured) show('ההרשמה עוד לא פתוחה', 'נסו שוב בקרוב.');
+else if (c) confirmSignup();
+
+async function confirmSignup() {
+  if (!UUID.test(c)) { show('הקישור לא תקין', 'אפשר להירשם מחדש בדף הזה.'); return; }
+  show('מאשר את ההרשמה...', '');
+  try {
+    const r = await fetch(FN + '?a=confirm&t=' + encodeURIComponent(c), { method: 'POST' });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.ok) throw new Error(d.error || r.status);
+    if (d.status === 'active') show('נרשמתם!', 'הגיליון יגיע אליכם למייל כל שבוע.');
+    else if (d.status === 'unsubscribed') show('הכתובת הוסרה מהרשימה', 'כדי לחזור, הירשמו שוב בדף הזה.');
+    else show('הכתובת לא פעילה', 'אפשר להשיב לאחד המיילים שלנו ונבדוק.');
+  } catch (e) { show('הקישור לא תקין', 'ייתכן שפג תוקפו. אפשר להירשם מחדש בדף הזה.'); }
+}
+
+async function sub(ev) {
+  ev.preventDefault();
+  const err = document.getElementById('err'), go = document.getElementById('go');
+  const email = document.getElementById('em').value.trim();
+  err.textContent = '';
+  if (!/^[^@\s<>"',;]+@[^@\s<>"',;]+\.[a-z]{2,}$/i.test(email)) { err.textContent = 'כתובת המייל לא נראית תקינה'; return false; }
+  go.disabled = true;
+  try {
+    const r = await fetch(FN + '?a=subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, name: document.getElementById('nm').value.trim(), website: document.getElementById('website').value }) });
+    const d = await r.json().catch(() => ({}));
+    if (r.ok && d.ok) { show('כמעט סיימנו', 'שלחנו מייל אישור אל ' + email.replace(/[<>&"]/g, '') + '. לחצו על הקישור שבו כדי להשלים את ההרשמה. לא מוצאים? בדקו בתיקיית הספאם או בקידומי מכירות.'); return false; }
+    err.textContent = d.error === 'not-ready' ? 'ההרשמה עוד לא פתוחה. נסו שוב בקרוב.'
+      : d.error === 'busy' ? 'יש עומס כרגע. נסו שוב בעוד כמה דקות.'
+      : d.error === 'bad-email' ? 'כתובת המייל לא נראית תקינה'
+      : 'משהו השתבש. נסו שוב מאוחר יותר.';
+  } catch (e) { err.textContent = 'משהו השתבש. נסו שוב מאוחר יותר.'; }
+  go.disabled = false;
+  return false;
+}
+</script>
+</body>
+</html>
