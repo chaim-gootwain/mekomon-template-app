@@ -111,6 +111,12 @@ function buildMime(o: {
   return h.join("\r\n") + "\r\n\r\n" + body;
 }
 
+async function snsKey(serviceKey: string) {
+  const k = await crypto.subtle.importKey("raw", enc.encode(serviceKey), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", k, enc.encode("newsletter-sns")));
+  return Array.from(sig).map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
+}
+
 function heDate(d: string | null) {
   if (!d) return "";
   try { return new Date(d + "T12:00:00Z").toLocaleDateString("he-IL", { timeZone: "Asia/Jerusalem", day: "numeric", month: "long", year: "numeric" }); }
@@ -247,7 +253,14 @@ Deno.serve(async (req) => {
       const res: Record<string, unknown> = {
         ok: true, enabled: st.newsletter_enabled === "1", missing, region,
         active: await activeCount(), shabbat: shabbatNow(),
+        // כתובת להתראות מאמזון על מיילים שחזרו ותלונות (מוגדרת פעם אחת ב-SNS)
+        sns_url: `${SB_URL}/functions/v1/newsletter-public?a=sns&k=${await snsKey(Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!)}`,
+        signup_url: /^https:\/\//.test(base) ? `${base}/portal/subscribe.html` : "",
       };
+      {
+        const { count } = await admin.from("newsletter_subscribers").select("id", { count: "exact", head: true }).eq("status", "pending");
+        res.pending_signups = count || 0;
+      }
       if (issue) {
         res.issue = { id: issue.id, number: issue.issue_number, has_pdf: !!issue.pdf_path };
         res.counts = await counts(issue.id);
