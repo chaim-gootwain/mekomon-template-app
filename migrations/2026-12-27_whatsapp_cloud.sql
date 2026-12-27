@@ -72,6 +72,9 @@ alter table public.leads     add column if not exists wa_consent_at     timestam
 alter table public.leads     add column if not exists wa_consent_source text;
 alter table public.leads     add column if not exists wa_consent_by     uuid;
 alter table public.leads     add column if not exists wa_opt_out_at     timestamptz;
+-- ל-customers יש הרשאות קריאה ברמת עמודה (2026-11-05_portal_token_column_security):
+-- בלי grant מפורש, כל select * על לקוחות נכשל ב-permission denied.
+grant select (wa_consent_at, wa_consent_source, wa_consent_by, wa_opt_out_at) on public.customers to authenticated;
 
 -- 3) מתג ראשי — כבוי
 insert into public.settings (key, value) values ('whatsapp_cloud_enabled', '0')
