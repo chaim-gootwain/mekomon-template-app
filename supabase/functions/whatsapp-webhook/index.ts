@@ -7,7 +7,7 @@
 // הודעה נכנסת: נשמרת ב-whatsapp_messages ומשויכת ללקוח/ליד לפי המספר.
 //   "הסרה" (כפתור או מילה) → wa_opt_out_at בכרטיס, ולא נשלחות אליו הצעות.
 //   "כן, אשמח" / "כן, נמשיך כאן" → הסכמה בכרטיס (אם עוד לא סומנה).
-// סטטוס (sent/delivered/read/failed) → מעדכן את ההודעה היוצאת.
+// סטטוס (sent/delivered/read/failed) → מעדכן את ההודעה היוצאת, רק קדימה (לא נקרא → נשלח).
 // verify_jwt=false (Meta לא שולחים JWT) — האימות הוא החתימה.
 // ============================================================
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
@@ -30,6 +30,14 @@ export function inboundText(m) {
   if (m.type === 'audio') return '[הודעה קולית]';
   if (m.type === 'video') return '[סרטון]';
   return '[' + (m.type || 'הודעה') + ']';
+}
+// סדר מצבי מסירה: עדכון שמגיע באיחור לא יחזיר הודעה אחורה (למשל "נשלח" אחרי "נקרא")
+export const STATUS_RANK = { failed: -1, sent: 1, delivered: 2, read: 3 };
+export function statusesBelow(status) {
+  const r = STATUS_RANK[status];
+  if (r === undefined) return null;
+  if (status === 'failed') return ['sent', 'delivered'];
+  return Object.keys(STATUS_RANK).filter((k) => k !== 'failed' && STATUS_RANK[k] < r);
 }
 async function hmacHex(secret, raw) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -75,9 +83,11 @@ if (typeof Deno !== 'undefined' && Deno.serve) Deno.serve(async (req) => {
         // סטטוסים של הודעות יוצאות
         for (const st of v.statuses || []) {
           if (!st?.id || !st?.status) continue;
+          const below = statusesBelow(st.status);
+          if (!below || !below.length) continue;
           const patch = { status: st.status };
           if (st.status === 'failed') patch.error = 'meta: ' + (st.errors?.[0]?.title || st.errors?.[0]?.message || 'failed');
-          await svc.from('whatsapp_messages').update(patch).eq('whatsapp_message_id', st.id).eq('direction', 'out');
+          await svc.from('whatsapp_messages').update(patch).eq('whatsapp_message_id', st.id).eq('direction', 'out').in('status', below);
         }
 
         // הודעות נכנסות

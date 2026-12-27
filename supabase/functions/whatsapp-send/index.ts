@@ -4,9 +4,9 @@
 // ------------------------------------------------------------
 // קלט: { kind, customer_id | lead_id, issue_id?, document_id?, pay_url?, text? }
 // סוגים (kind) — כל אחד הוא תבנית מאושרת ב-Meta, חוץ מ-text:
-//   offer_followup  — בהמשך לשיחה (Marketing). חסום אם הלקוח ביקש הסרה.
-//   offer_first     — פנייה ראשונה עם "פרסומת" (Marketing). דורש הסכמה מסומנת בכרטיס.
-//   ad_clip         — המודעה שפורסמה (Utility, כותרת תמונה). ללקוח בלבד.
+//   offer_followup  — בהמשך לשיחה (Marketing). חסום אם הלקוח ביקש הסרה או אם אין WHATSAPP_APP_SECRET.
+//   offer_first     — פנייה ראשונה עם "פרסומת" (Marketing). דורש הסכמה מסומנת בכרטיס ו-WHATSAPP_APP_SECRET.
+//   ad_clip         — המודעה שפורסמה (כותרת תמונה). ללקוח בלבד; חסום אם הלקוח ביקש הסרה.
 //   invoice_payment — חשבונית + כפתור תשלום (Utility, כותרת מסמך). ללקוח בלבד.
 //   text            — הודעה חופשית, רק בתוך 24 שעות מההודעה האחרונה של הלקוח.
 // הרשאות: מנהל או איש מכירות פעיל; איש מכירות — רק ללקוחות/לידים שלו.
@@ -121,7 +121,9 @@ if (typeof Deno !== 'undefined' && Deno.serve) Deno.serve(async (req) => {
     const senderName = agent?.name || 'צוות @@PAPER_NAME@@';
 
     // ----- כללי הסכמה, הסרה וחלון 24 שעות -----
-    if (['offer_followup', 'offer_first'].includes(kind) && ent.wa_opt_out_at) return json({ ok: false, error: 'הלקוח ביקש הסרה — אי אפשר לשלוח לו הצעות' }, 400);
+    // הצעות נשלחות רק כשהחיבור לקבלת תשובות עובד (WHATSAPP_APP_SECRET שמור) — אחרת "הסרה" של לקוח לא נקלטת
+    if (['offer_followup', 'offer_first'].includes(kind) && !Deno.env.get('WHATSAPP_APP_SECRET')) return json({ ok: false, error: 'הצעות נחסמות עד שקבלת התשובות מ-Meta מחוברת (חסר WHATSAPP_APP_SECRET)' }, 400);
+    if (['offer_followup', 'offer_first', 'ad_clip'].includes(kind) && ent.wa_opt_out_at) return json({ ok: false, error: 'הלקוח ביקש הסרה — אי אפשר לשלוח לו הודעות שיווק' }, 400);
     if (kind === 'offer_first' && !ent.wa_consent_at) return json({ ok: false, error: 'פנייה ראשונה דורשת הסכמה מסומנת בכרטיס' }, 400);
     if (['ad_clip', 'invoice_payment'].includes(kind) && !customerId) return json({ ok: false, error: 'גזיר וחשבונית נשלחים רק ללקוח' }, 400);
     if (kind === 'text') {
