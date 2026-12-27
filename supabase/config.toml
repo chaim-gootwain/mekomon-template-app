@@ -91,3 +91,11 @@ verify_jwt = true
 [functions.newsletter-public]
 # קישורי ההסרה וקריאת הגיליון מתוך המייל — ציבורי, מאמת לפי טוקן המנוי
 verify_jwt = false
+
+[functions.whatsapp-send]
+# שליחת וואטסאפ ללקוח/ליד מכרטיס הלקוח — מנהל או איש מכירות מחובר
+verify_jwt = true
+
+[functions.whatsapp-webhook]
+# הודעות וסטטוסים מ-Meta — ציבורי, מאמת לפי חתימת X-Hub-Signature-256 (WHATSAPP_APP_SECRET)
+verify_jwt = false

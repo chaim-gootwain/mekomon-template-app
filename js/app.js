@@ -22,6 +22,7 @@ const NAV = [
 { id: 'customers', title: 'לקוחות', icon: '🏪', roles: ['admin', 'sales', 'editor'], group: 'מכירות' },
 { id: 'contracts', title: 'חוזים', icon: '📄', roles: ['admin', 'sales'], group: 'מכירות' },
 { id: 'quotes', title: 'הצעות מחיר', icon: '📋', roles: ['admin', 'sales'], group: 'מכירות' },
+{ id: 'whatsapp', title: 'וואטסאפ', icon: '💬', roles: ['admin', 'sales'], group: 'מכירות' },
 { id: 'ads', title: 'מודעות', icon: '📣', roles: ['admin', 'sales', 'editor'], group: 'עיתון' },
 { id: 'graphics', title: 'תור גרפיקה', icon: '🎨', roles: ['admin', 'graphics'], group: 'עיתון' },
 { id: 'committee', title: 'ועדה', icon: '🕮', roles: ['admin', 'committee'], group: 'עיתון' },
