@@ -114,6 +114,7 @@ setTimeout(() => {
   try { if (typeof alertsInit === 'function') alertsInit(); } catch (e) { }
 }, 2500);
 setTimeout(async () => {
+  try { if (designIntroCheck()) return; } catch (e) { }
   try { if (typeof pdfImportCheckPending === 'function' && await pdfImportCheckPending()) return; } catch (e) { }
   try { if (typeof invApprovalsCheckPending === 'function' && await invApprovalsCheckPending()) return; } catch (e) { }
   try { if (typeof invReconcileCheckPending === 'function' && await invReconcileCheckPending()) return; } catch (e) { }
@@ -128,6 +129,50 @@ setTimeout(async () => {
   try { if (typeof cardRecurringAutoCheck === 'function') await cardRecurringAutoCheck(); } catch (e) { }
   try { if (typeof icoCostsAutoCheck === 'function') await icoCostsAutoCheck(); } catch (e) { }
 }, 1200);
+}
+
+/* חלון "עיצוב חדש": קופץ פעם אחת לכל משתמש (בכל דפדפן) אחרי עדכון העיצוב.
+   מחזיר true אם הוצג, כדי שחלונות אחרים בכניסה יחכו לכניסה הבאה. */
+const DESIGN_INTRO_KEY = 'mk_design_intro_v1_';
+function designIntroCheck() {
+  if (!profile || !profile.id) return false;
+  const key = DESIGN_INTRO_KEY + profile.id;
+  try { if (localStorage.getItem(key)) return false; } catch (e) { return false; }
+  if (document.getElementById('designIntro')) return true;
+  const _vb = document.getElementById('viewBack');
+  if (_vb && _vb.classList.contains('open')) return false; // חלון אחר פתוח — לא דורסים
+  const canFix = typeof fxAllowed === 'function' && fxAllowed();
+  const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+  const ov = document.createElement('div');
+  ov.id = 'designIntro'; ov.className = 'di-overlay';
+  ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-labelledby', 'diTitle');
+  ov.innerHTML = `<div class="di-card">
+<div class="di-spark" aria-hidden="true">✨</div>
+<h3 id="diTitle">המערכת קיבלה עיצוב חדש</h3>
+<p>המסכים נקיים ונעימים יותר, עם תנועה עדינה ומראה רענן. הכפתורים והמסכים נשארו באותם מקומות, כך שאפשר להמשיך לעבוד בדיוק כמו קודם.</p>
+<p class="di-row"><span class="di-ico" aria-hidden="true">🌗</span><span><b>חדש:</b> אפשר לבחור בין מצב מואר למצב מוחשך, במתג שבתחתית התפריט. כל אחד בוחר מה נוח לו, והבחירה נשמרת.</span></p>
+${canFix ? '<p class="di-row"><span class="di-ico" aria-hidden="true">🛠</span><span>נתקלתם במשהו שלא עובד או לא נראה טוב? נשמח שתשלחו לנו בכפתור התיקונים 🛠 שבפינת המסך. כל הערה עוזרת לנו לתקן מהר.</span></p>' : ''}
+<div class="di-actions">
+<button class="btn" id="diOk">מעולה, מתחילים</button>
+<button class="btn btn-ghost" id="diTry">${isDark ? 'לנסות את המצב המואר' : 'לנסות את המצב המוחשך'}</button>
+</div>
+</div>`;
+  const done = () => {
+    try { localStorage.setItem(key, String(Date.now())); } catch (e) { }
+    ov.classList.add('di-out');
+    setTimeout(() => ov.remove(), 260);
+  };
+  document.body.appendChild(ov);
+  ov.querySelector('#diOk').onclick = done;
+  ov.querySelector('#diTry').onclick = () => {
+    if (typeof toggleTheme === 'function') toggleTheme();
+    const dk = document.documentElement.getAttribute('data-theme') === 'dark';
+    ov.querySelector('#diTry').textContent = dk ? 'לחזור למצב המואר' : 'לנסות את המצב המוחשך';
+  };
+  ov.addEventListener('click', e => { if (e.target === ov) done(); });
+  document.addEventListener('keydown', function esc(e) { if (e.key === 'Escape' && document.getElementById('designIntro')) { done(); document.removeEventListener('keydown', esc); } });
+  setTimeout(() => { const b = ov.querySelector('#diOk'); if (b) b.focus(); }, 50);
+  return true;
 }
 
 /* חסימות לפי תפקיד שחייבות לעטוף את כל המודולים — רצה אחרי שכל הקבצים נטענו.

@@ -250,3 +250,22 @@ html[data-theme="dark"] .timeline li::before { border-color: var(--th-bg); }
 
 /* מסכי כניסה מעל כתמי הרקע */
 .center-screen { position: relative; z-index: 1; }
+
+/* ---- חלון "עיצוב חדש" ---- */
+.di-overlay { position: fixed; inset: 0; z-index: 2000; display: flex; align-items: center; justify-content: center; padding: 18px;
+  background: color-mix(in srgb, var(--th-bg, #0A0D18) 55%, transparent); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  animation: th-fade .3s ease both; }
+.di-overlay.di-out { opacity: 0; transition: opacity .25s ease; }
+.di-card { position: relative; max-width: 440px; width: 100%; text-align: right; padding: 26px 26px 20px; border-radius: 24px;
+  background: var(--th-glass, rgba(255,255,255,.82)); border: 1px solid var(--th-glass-line, rgba(255,255,255,.7));
+  box-shadow: 0 24px 60px rgba(20,30,70,.22); color: var(--ink); backdrop-filter: blur(18px) saturate(1.3); -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  animation: th-pop .45s cubic-bezier(.2,.9,.3,1.2) both; }
+html[data-theme="dark"] .di-card { background: rgba(22,27,46,.88); border-color: rgba(255,255,255,.1); box-shadow: 0 24px 70px rgba(0,0,0,.5), 0 0 0 1px color-mix(in srgb, var(--brand) 30%, transparent); }
+.di-spark { width: 54px; height: 54px; margin: 0 auto 10px; display: grid; place-items: center; font-size: 1.6rem; border-radius: 18px;
+  background: linear-gradient(135deg, var(--brand), var(--th-cta2, #8A63F0)); box-shadow: 0 8px 24px color-mix(in srgb, var(--brand) 40%, transparent); }
+.di-card h3 { font-family: 'Suez One', 'Rubik', Georgia, serif; font-weight: 400; text-align: center; margin: 0 0 10px; font-size: 1.45rem; }
+.di-card p { margin: 0 0 12px; line-height: 1.65; font-size: .95rem; color: var(--ink); }
+.di-row { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 14px; background: color-mix(in srgb, var(--brand) 8%, transparent); }
+.di-ico { flex: 0 0 auto; font-size: 1.15rem; line-height: 1.5; }
+.di-actions { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 16px; }
+@media (prefers-reduced-motion: reduce) { .di-overlay, .di-card { animation: none; } }
