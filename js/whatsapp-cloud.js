@@ -8,7 +8,13 @@ whatsapp-cloud.js — וואטסאפ לאנשי המכירות מהמספר של
 - דף "וואטסאפ": שיחות השבוע, "מחכות לתשובה" למעלה, עם הזמן שנשאר לחלון. מותאם לטלפון.
 - שיחה: בועות, סימון נמסר/נקרא, שדה תשובה כשהחלון פתוח, ובחירת תבנית כשהוא סגור.
 - התראה: פעמון 🔔 + מונה בתפריט לשיחות שמחכות לתשובה; מייל לאיש המכירות נשלח מהשרת
-  (whatsapp-webhook) עם קישור #wa=customer:ID שנפתח כאן (waDeepLink).
+  (whatsapp-webhook / email-ingest) עם קישור #wa=customer:ID שנפתח כאן (waDeepLink).
+  כשהמערכת פתוחה: צליל קצר כשנכנסת הודעה חדשה, ומונה בכותרת הלשונית — "(2) ...".
+- מיילים באותו חלון (settings.conv_email_enabled): כל לקוח/ליד = שיחה אחת רציפה בכל ערוץ.
+  התשובה יוצאת באותו ערוץ שבו הלקוח כותב; בחירת ערוץ רק כשיש הודעות בשניהם.
+  מייל = תשובה באותו שרשור (Re:), או "נושא חדש" עם קו מפריד בשיחה (conv-email-send).
+- "שיחה חדשה" (מהכרטיס או ממסך השיחות): בחירת לקוח/ליד וערוץ, השלמת טלפון/מייל
+  שנשמרת בכרטיס. אם כבר יש שיחה באותו ערוץ — נפתחת השיחה הקיימת.
 - השליחה עצמה בשרת (Edge Function whatsapp-send); כל הודעה נרשמת ביומן.
 - מתג ראשי: settings.whatsapp_cloud_enabled. כבוי → הכפתורים מוסתרים.
 ============================================================ */
@@ -25,6 +31,11 @@ const WA_KINDS = {
 const WA_CONSENT_SOURCES = ['בטלפון', 'בכתב / במייל', 'פנים אל פנים', 'בטופס באתר'];
 
 function waOn() { return String((cache.settings || {}).whatsapp_cloud_enabled || '0') === '1'; }
+function emailConvOn() { return String((cache.settings || {}).conv_email_enabled || '0') === '1'; }
+function convOn() { return waOn() || emailConvOn(); }
+const WA_CH_LABEL = { whatsapp: 'וואטסאפ', email: 'מייל' };
+function _waCh(m) { return m && m.channel === 'email' ? 'email' : 'whatsapp'; }
+function _waSubjKey(s) { return String(s || '').replace(/^\s*((re|fwd?|השב|תשובה)\s*:\s*)+/i, '').trim(); }
 function _waPhoneTail(p) { return String(p || '').replace(/\D/g, '').slice(-9); }
 function _waIntl(p) { let s = String(p || '').replace(/\D/g, ''); if (s.startsWith('00')) s = s.slice(2); else if (s.startsWith('0')) s = '972' + s.slice(1); return s; }
 function _waWhen(ts) { if (!ts) return ''; const d = new Date(ts); return d.toLocaleDateString('he-IL') + ' ' + d.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' }); }
@@ -33,20 +44,23 @@ let _wa = null; // { type, id, ent, msgs, windowUntil, issues, docs }
 
 async function _waLoadEntity(type, id) {
   const cols = type === 'customer'
-    ? 'id,name,contact_person,whatsapp,phone,agent_id,wa_consent_at,wa_consent_source,wa_opt_out_at'
-    : 'id,name,phone,agent_id,wa_consent_at,wa_consent_source,wa_opt_out_at';
+    ? 'id,name,contact_person,whatsapp,phone,email,agent_id,wa_consent_at,wa_consent_source,wa_opt_out_at'
+    : 'id,name,phone,email,agent_id,wa_consent_at,wa_consent_source,wa_opt_out_at';
   const { data } = await db.from(type === 'customer' ? 'customers' : 'leads').select(cols).eq('id', id).limit(1);
   return data && data[0];
 }
 
-async function waOpen(type, id) {
-  if (!waOn()) { toast('שליחת וואטסאפ מהמערכת כבויה', true); return; }
+async function waOpen(type, id, opts) {
+  opts = opts || {};
+  if (!convOn()) { toast('השיחות עם לקוחות כבויות במערכת', true); return; }
   const ent = await _waLoadEntity(type, id);
   if (!ent) { toast('הכרטיס לא נמצא', true); return; }
   const phone = type === 'customer' ? (ent.whatsapp || ent.phone) : ent.phone;
   const col = type === 'customer' ? 'customer_id' : 'lead_id';
   let msgs = [];
-  try { msgs = await run(db.from('whatsapp_messages').select('direction,content,status,error,kind,sent_at').eq(col, id).order('sent_at', { ascending: false }).limit(40)); } catch (e) { }
+  try { msgs = await run(db.from('whatsapp_messages').select('channel,direction,content,status,error,kind,subject,sent_at').eq(col, id).order('sent_at', { ascending: false }).limit(60)); } catch (e) {
+    try { msgs = await run(db.from('whatsapp_messages').select('direction,content,status,error,kind,sent_at').eq(col, id).order('sent_at', { ascending: false }).limit(60)); } catch (e2) { }
+  }
   // חלון 24 שעות — לפי ההודעה הנכנסת האחרונה מהמספר הזה (גם אם עוד לא שויכה לכרטיס)
   let windowUntil = null;
   const tail = _waPhoneTail(phone);
@@ -66,10 +80,19 @@ async function waOpen(type, id) {
     } catch (e) { }
     try { docs = await run(db.from('documents').select('id,doc_number,total,created_at,pdf_url').eq('customer_id', id).eq('status', 'issued').order('created_at', { ascending: false }).limit(10)); } catch (e) { }
   }
-  _wa = { type, id, ent, phone, msgs, windowUntil, issues, docs };
-  const first = windowUntil ? 'text' : (['offer_followup', 'ad_clip', 'invoice_payment', 'offer_first'].find(k => !_waKindAllowed(k)) || 'offer_followup');
-  _waRender(first);
+  const chans = new Set(msgs.map(_waCh));
+  // הערוץ: מה שביקשו → הערוץ של ההודעה האחרונה → מה שפעיל
+  let channel = opts.channel || (msgs.length ? _waCh(msgs[0]) : (waOn() ? 'whatsapp' : 'email'));
+  if (channel === 'whatsapp' && !waOn()) channel = 'email';
+  if (channel === 'email' && !emailConvOn()) channel = 'whatsapp';
+  _wa = { type, id, ent, phone, msgs, windowUntil, issues, docs, channel, chans, newTopic: false };
+  _waRender(_waFirstKind());
 }
+function _waFirstKind() {
+  if (_wa.channel === 'email') return 'email';
+  return _wa.windowUntil ? 'text' : (['offer_followup', 'ad_clip', 'invoice_payment', 'offer_first'].find(k => !_waKindAllowed(k)) || 'offer_followup');
+}
+function waSwitchChannel(ch) { _wa.channel = ch; _wa.newTopic = false; _waRender(_waFirstKind()); }
 
 function _waKindAllowed(kind) {
   const e = _wa.ent;
@@ -85,9 +108,14 @@ function _waKindAllowed(kind) {
 function _waRender(kind) {
   const s = _wa, e = s.ent;
   s.kind = kind;
+  const isEmail = s.channel === 'email';
   const modal = document.getElementById('viewModal');
+  const both = waOn() && emailConvOn() && (s.chans.size > 1 || s.forcePick);
+  const picker = both ? `<div class="wa-tabs" role="tablist" aria-label="ערוץ התשובה">
+      <button role="tab" aria-selected="${!isEmail}" class="${!isEmail ? 'on' : ''}" onclick="waSwitchChannel('whatsapp')">וואטסאפ</button>
+      <button role="tab" aria-selected="${isEmail}" class="${isEmail ? 'on' : ''}" onclick="waSwitchChannel('email')">מייל</button></div>` : '';
   const optedOut = !!e.wa_opt_out_at;
-  const consent = optedOut
+  const consent = isEmail ? '' : optedOut
     ? `<span class="pill red">ביקש הסרה ב-${esc(_waWhen(e.wa_opt_out_at))}: לא שולחים לו הודעות שיווק</span>`
     : e.wa_consent_at
       ? `<span class="pill green">הסכים להצעות ב-${esc(_waWhen(e.wa_consent_at))}${e.wa_consent_source ? ' (' + esc(e.wa_consent_source) + ')' : ''}</span>
@@ -97,24 +125,50 @@ function _waRender(kind) {
          <select id="waConsentSrc" style="width:auto">${WA_CONSENT_SOURCES.map(x => `<option>${esc(x)}</option>`).join('')}</select>
          <button class="btn btn-sm" onclick="waConsentSet()">הלקוח הסכים</button>`;
   const left = s.windowUntil ? s.windowUntil.getTime() - Date.now() : 0;
-  const banner = s.windowUntil && left > 0
-    ? `<div class="wa-banner wa-open">אפשר לכתוב חופשי עד ${esc(_waWhen(s.windowUntil))} (${esc(_waLeft(left))})</div>`
-    : `<div class="wa-banner wa-closed">${s.msgs.some(m => m.direction === 'in') ? 'עברו 24 שעות מההודעה האחרונה של הלקוח. ' : ''}אפשר לשלוח רק תבנית מאושרת.</div>`;
+  const banner = isEmail
+    ? `<div class="wa-banner wa-mail">שיחה במייל: אפשר לענות תמיד${e.email ? '' : '. אין כתובת מייל בכרטיס.'}</div>`
+    : s.windowUntil && left > 0
+      ? `<div class="wa-banner wa-open">אפשר לכתוב חופשי עד ${esc(_waWhen(s.windowUntil))} (${esc(_waLeft(left))})</div>`
+      : `<div class="wa-banner wa-closed">${s.msgs.some(m => m.direction === 'in' && _waCh(m) === 'whatsapp') ? 'עברו 24 שעות מההודעה האחרונה של הלקוח. ' : ''}אפשר לשלוח רק תבנית מאושרת.</div>`;
+  // ציר אחד לשני הערוצים; במייל — קו מפריד כשהנושא מתחלף
+  let lastSubj = null;
+  const showCh = s.chans.size > 1;
   const thread = s.msgs.length ? s.msgs.slice().reverse().map(m => {
-    const out = m.direction === 'out';
-    const tpl = out && m.kind && m.kind !== 'text' && WA_KINDS[m.kind] ? `<div class="wa-tpl">תבנית: ${esc(WA_KINDS[m.kind].label)}</div>` : '';
-    return `<div class="wa-msg ${out ? 'wa-out' : 'wa-in'}">${tpl}<div class="wa-txt">${esc(m.content || '')}</div>
+    const out = m.direction === 'out', ch = _waCh(m);
+    let sep = '';
+    if (ch === 'email') {
+      const k = _waSubjKey(m.subject);
+      if (k !== lastSubj) { sep = `<div class="wa-sep"><span>נושא: ${esc(k || '(בלי נושא)')} · ${esc(new Date(m.sent_at).toLocaleDateString('he-IL'))}</span></div>`; lastSubj = k; }
+    }
+    const tag = ch === 'email' ? `<div class="wa-tpl wa-tpl-mail">${showCh ? 'מייל · ' : ''}${esc(m.subject || '')}</div>`
+      : (out && m.kind && m.kind !== 'text' && WA_KINDS[m.kind]) ? `<div class="wa-tpl">${showCh ? 'וואטסאפ · ' : ''}תבנית: ${esc(WA_KINDS[m.kind].label)}</div>`
+        : showCh ? '<div class="wa-tpl">וואטסאפ</div>' : '';
+    return `${sep}<div class="wa-msg ${out ? 'wa-out' : 'wa-in'}${ch === 'email' ? ' wa-email' : ''}">${tag}<div class="wa-txt">${esc(m.content || '')}</div>
       <div class="wa-meta">${esc(_waWhen(m.sent_at))}${out ? ' · ' + esc(_waStatus(m.status)) : ''}${m.error ? ' · ' + esc(m.error) : ''}</div></div>`;
-  }).join('') : '<p class="muted" style="font-size:.85rem;text-align:center">עוד אין הודעות וואטסאפ מהמערכת עם הכרטיס הזה.</p>';
+  }).join('') : '<p class="muted" style="font-size:.85rem;text-align:center">עוד אין הודעות עם הכרטיס הזה. ההודעה הראשונה פותחת את השיחה.</p>';
   let composer;
-  if (kind === 'text') {
+  if (isEmail) {
+    const lastMail = s.msgs.find(m => _waCh(m) === 'email');
+    const newTopic = s.newTopic || !lastMail;
+    const subj = newTopic ? '' : (/^\s*re\s*:/i.test(lastMail.subject || '') ? lastMail.subject : 'Re: ' + (lastMail.subject || ''));
+    const tpls = (typeof _commTemplate === 'function') ? ['thanks', 'payment', 'ad_ok'].map(k => `<button class="btn btn-sm btn-ghost" onclick="waEmailTpl('${k}')">${esc({ thanks: 'תודה', payment: 'תזכורת תשלום', ad_ok: 'אישור מודעה' }[k])}</button>`).join('') : '';
+    composer = `${!e.email ? `<div class="field"><label for="waEmailAddr">כתובת מייל (תישמר בכרטיס)</label><input id="waEmailAddr" type="email" dir="ltr" placeholder="name@example.com"></div>` : `<div class="muted" style="font-size:.8rem">התשובה יוצאת במייל אל <b dir="ltr">${esc(e.email)}</b>.</div>`}
+      <div class="field"><label for="waSubj">נושא${newTopic ? '' : ' (תשובה באותו שרשור)'}</label><input id="waSubj" value="${esc(subj)}" ${newTopic ? '' : 'readonly'}></div>
+      ${lastMail ? `<label style="display:flex;gap:6px;align-items:center;font-size:.85rem;cursor:pointer"><input type="checkbox" ${newTopic ? 'checked' : ''} onchange="_wa.newTopic=this.checked;_waRender('email')"> נושא חדש</label>` : ''}
+      ${tpls ? `<div class="wa-chips">${tpls}</div>` : ''}
+      <div class="wa-compose">
+        <label class="wa-sr" for="waText">המייל ל${esc(e.name || 'לקוח')}</label>
+        <textarea id="waText" rows="4" placeholder="כתוב את המייל..."></textarea>
+        <button class="btn wa-send wa-send-mail" id="waSendBtn" onclick="waSendEmail()">שליחה במייל</button>
+      </div>`;
+  } else if (kind === 'text') {
     const chips = ['ad_clip', 'invoice_payment'].filter(k => !_waKindAllowed(k))
       .map(k => `<button class="btn btn-sm btn-ghost" onclick="_waRender('${k}')">${esc(WA_KINDS[k].label)}</button>`).join('');
     composer = `${chips ? `<div class="wa-chips">${chips}</div>` : ''}
       <div class="wa-compose">
         <label class="wa-sr" for="waText">תשובה ל${esc(e.name || 'לקוח')}</label>
         <textarea id="waText" rows="2" placeholder="כתוב תשובה..."></textarea>
-        <button class="btn wa-send" id="waSendBtn" onclick="waSend()" aria-label="שליחה" ${s.phone ? '' : 'disabled'}>שליחה</button>
+        <button class="btn wa-send" id="waSendBtn" onclick="waSend()" ${s.phone ? '' : 'disabled'}>שליחה</button>
       </div>`;
   } else {
     const tplKinds = ['offer_followup', 'offer_first', 'ad_clip', 'invoice_payment'];
@@ -128,25 +182,75 @@ function _waRender(kind) {
     if (kind === 'invoice_payment' && s.docs.length) extra = `<div class="field"><label for="waDoc">חשבונית</label><select id="waDoc">${s.docs.map(d => `<option value="${d.id}">${esc(d.doc_number)} · ${esc(money(d.total))} · ${esc(new Date(d.created_at).toLocaleDateString('he-IL'))}${d.pdf_url ? '' : ' (אין PDF)'}</option>`).join('')}</select></div>`;
     const blocked = _waKindAllowed(kind);
     const back = s.windowUntil ? `<button class="btn btn-ghost" onclick="_waRender('text')">חזרה לכתיבה חופשית</button>` : '';
-    composer = `<div class="wa-picks-title">בחירת תבנית לשליחה</div>
+    const phoneField = s.phone ? '' : `<div class="field"><label for="waPhoneAddr">מספר וואטסאפ (יישמר בכרטיס)</label><input id="waPhoneAddr" type="tel" dir="ltr" placeholder="050-0000000"></div>`;
+    composer = `${phoneField}<div class="wa-picks-title">בחירת תבנית לשליחה</div>
       <div class="wa-picks">${list}</div>${extra}
       <div class="wa-compose-actions">
-        <button class="btn wa-send" id="waSendBtn" onclick="waSend()" ${blocked || !s.phone ? 'disabled' : ''}>שליחת התבנית ל${esc(e.name || 'לקוח')}</button>${back}
+        <button class="btn wa-send" id="waSendBtn" onclick="waSend()" ${blocked ? 'disabled' : ''}>שליחת התבנית ל${esc(e.name || 'לקוח')}</button>${back}
       </div>`;
   }
   modal.innerHTML = `<div class="wa-chat">
     <div class="wa-head">
-      <div class="wa-who"><b>${esc(e.name || '')}</b><span dir="ltr">${esc(s.phone || 'אין מספר בכרטיס')}</span></div>
+      <div class="wa-who"><b>${esc(e.name || '')}</b><span dir="ltr">${esc(isEmail ? (e.email || 'אין מייל בכרטיס') : (s.phone || 'אין מספר בכרטיס'))}</span></div>
       <button class="btn btn-sm btn-ghost" onclick="${s.type === 'customer' ? 'openCustomerCard' : 'openLeadCard'}(${s.id})">לכרטיס</button>
       <button class="btn btn-sm btn-ghost" onclick="openPage('whatsapp');document.getElementById('viewBack').classList.remove('open')">לשיחות</button>
     </div>
-    ${banner}
-    <div class="wa-consent">${consent}</div>
+    ${picker}${banner}
+    ${consent ? `<div class="wa-consent">${consent}</div>` : ''}
     <div class="wa-thread" id="waThread">${thread}</div>
     <input type="hidden" id="waKind" value="${esc(kind)}">
     <div class="wa-bottom">${composer}</div></div>`;
   document.getElementById('viewBack').classList.add('open');
   const th = document.getElementById('waThread'); if (th) th.scrollTop = th.scrollHeight;
+}
+
+function waEmailTpl(key) {
+  const c = { name: _wa.ent.name, contact_person: _wa.ent.contact_person };
+  const t = _commTemplate(key, c);
+  const ta = document.getElementById('waText'); if (ta) ta.value = t.body || '';
+  const sj = document.getElementById('waSubj'); if (sj && !sj.readOnly && !sj.value) sj.value = t.subject || '';
+}
+
+// כתובת/מספר שהוזנו בשיחה — נשמרים בכרטיס לפני השליחה
+async function _waSaveContact(field, value) {
+  const table = _wa.type === 'customer' ? 'customers' : 'leads';
+  const patch = {}; patch[field] = value;
+  await run(db.from(table).update(patch).eq('id', _wa.id));
+  _wa.ent[field] = value;
+  try { await addInteraction(_wa.type, _wa.id, (field === 'email' ? '✉️ נוספה כתובת מייל: ' : '📱 נוסף מספר טלפון: ') + value); } catch (e) { }
+}
+
+async function waSendEmail() {
+  const ta = document.getElementById('waText');
+  const text = String((ta || {}).value || '').trim();
+  if (!text) { toast('המייל ריק', true); return; }
+  const addr = document.getElementById('waEmailAddr');
+  if (addr) {
+    const v = String(addr.value || '').trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) { toast('כתובת מייל לא תקינה', true); return; }
+    try { await _waSaveContact('email', v); } catch (e) { toast('לא הצלחתי לשמור את המייל בכרטיס', true); return; }
+  }
+  const subject = String((document.getElementById('waSubj') || {}).value || '').trim();
+  const newTopic = _wa.newTopic || !_wa.msgs.some(m => _waCh(m) === 'email');
+  if (newTopic && !subject) { toast('חסר נושא למייל', true); return; }
+  const body = { text, subject, new_topic: newTopic };
+  body[_wa.type === 'customer' ? 'customer_id' : 'lead_id'] = _wa.id;
+  const btn = document.getElementById('waSendBtn'); if (btn) btn.disabled = true;
+  toast('שולח...');
+  try {
+    const { data, error } = await db.functions.invoke('conv-email-send', { body });
+    let msg = '';
+    if (error) { try { const j = await error.context.json(); msg = j.error || ''; } catch (e) { } }
+    if (!error && data && data.ok) {
+      try { await addInteraction(_wa.type, _wa.id, '📧 נשלח מייל מהשיחות: ' + (data.subject || subject)); } catch (e) { }
+      toast('✅ המייל נשלח');
+      try { waBadgeRefresh(); } catch (e) { }
+      waOpen(_wa.type, _wa.id, { channel: 'email' });
+      return;
+    }
+    toast('השליחה נכשלה' + (msg || (data && data.error) ? ': ' + (msg || data.error) : ''), true);
+  } catch (e) { toast('שגיאה: ' + (e && e.message || e), true); }
+  if (btn) btn.disabled = false;
 }
 
 function _waLeft(ms) {
@@ -176,6 +280,12 @@ async function waConsentClear() {
 async function waSend() {
   const kind = (document.getElementById('waKind') || {}).value;
   if (!kind || _waKindAllowed(kind)) return;
+  const ph = document.getElementById('waPhoneAddr');
+  if (ph) {
+    const v = String(ph.value || '').trim();
+    if (String(v).replace(/\D/g, '').length < 9) { toast('מספר טלפון לא תקין', true); return; }
+    try { await _waSaveContact(_wa.type === 'customer' ? 'whatsapp' : 'phone', v); _wa.phone = v; } catch (e) { toast('לא הצלחתי לשמור את המספר בכרטיס', true); return; }
+  }
   const body = { kind };
   body[_wa.type === 'customer' ? 'customer_id' : 'lead_id'] = _wa.id;
   if (kind === 'ad_clip') body.issue_id = Number((document.getElementById('waIssue') || {}).value) || 0;
@@ -213,83 +323,194 @@ async function waSend() {
   if (btn) btn.disabled = false;
 }
 
-/* ---------- שיחות: מקובצות לפי מספר, האחרונה קובעת ---------- */
-// מחזיר שיחות של 7 הימים האחרונים. waiting = ההודעה האחרונה בשיחה היא של הלקוח.
+/* ---------- שיחות: אחת לכל לקוח/ליד, האחרונה קובעת ---------- */
+// שיחות של 7 הימים האחרונים, בשני הערוצים. waiting = ההודעה האחרונה היא של הלקוח.
 // אצל איש מכירות ה-RLS מחזיר רק את הלקוחות והלידים שלו.
 async function waConversations() {
   const since = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
-  const rows = await run(db.from('whatsapp_messages')
-    .select('customer_id,lead_id,direction,from_phone,to_phone,content,kind,sent_at, customers(name,wa_opt_out_at), leads(name,wa_opt_out_at)')
-    .gte('sent_at', since).order('sent_at', { ascending: false }).limit(600));
-  const byPhone = new Map();
+  let rows;
+  try {
+    rows = await run(db.from('whatsapp_messages')
+      .select('channel,customer_id,lead_id,direction,from_phone,to_phone,from_email,content,subject,kind,sent_at, customers(name,wa_opt_out_at), leads(name,wa_opt_out_at)')
+      .gte('sent_at', since).order('sent_at', { ascending: false }).limit(800));
+  } catch (e) { // לפני מיגרציית המיילים
+    rows = await run(db.from('whatsapp_messages')
+      .select('customer_id,lead_id,direction,from_phone,to_phone,content,kind,sent_at, customers(name,wa_opt_out_at), leads(name,wa_opt_out_at)')
+      .gte('sent_at', since).order('sent_at', { ascending: false }).limit(800));
+  }
+  const byKey = new Map();
   for (const r of rows) {
+    const ch = _waCh(r);
     const ph = r.direction === 'in' ? r.from_phone : r.to_phone;
-    const key = ph ? _waPhoneTail(ph) : (r.customer_id ? 'c' + r.customer_id : 'l' + r.lead_id);
-    if (!key) continue;
-    let c = byPhone.get(key);
-    if (!c) { c = { key, phone: ph, last: r, lastIn: null, customer_id: null, lead_id: null, name: '', optOut: false }; byPhone.set(key, c); }
-    if (!c.lastIn && r.direction === 'in') c.lastIn = r;
-    if (!c.customer_id && r.customer_id) { c.customer_id = r.customer_id; c.name = r.customers ? r.customers.name : c.name; c.optOut = !!(r.customers && r.customers.wa_opt_out_at); }
-    if (!c.customer_id && !c.lead_id && r.lead_id) { c.lead_id = r.lead_id; c.name = r.leads ? r.leads.name : c.name; c.optOut = !!(r.leads && r.leads.wa_opt_out_at); }
+    const key = r.customer_id ? 'c' + r.customer_id : r.lead_id ? 'l' + r.lead_id : ch === 'email' ? 'e' + (r.from_email || '') : 'p' + _waPhoneTail(ph);
+    if (key.length < 2) continue;
+    let c = byKey.get(key);
+    if (!c) {
+      c = { key, phone: ph, email: r.from_email || '', last: r, lastWaIn: null, chans: new Set(), customer_id: r.customer_id || null, lead_id: r.customer_id ? null : (r.lead_id || null), name: '', optOut: false };
+      if (r.customers) { c.name = r.customers.name; c.optOut = !!r.customers.wa_opt_out_at; }
+      else if (r.leads) { c.name = r.leads.name; c.optOut = !!r.leads.wa_opt_out_at; }
+      byKey.set(key, c);
+    }
+    c.chans.add(ch);
+    if (!c.lastWaIn && ch === 'whatsapp' && r.direction === 'in') c.lastWaIn = r;
   }
   const now = Date.now();
-  return [...byPhone.values()].map(c => {
+  return [...byKey.values()].map(c => {
+    c.channel = _waCh(c.last);
     c.waiting = c.last.direction === 'in';
-    c.leftMs = c.lastIn ? new Date(c.lastIn.sent_at).getTime() + 24 * 3600 * 1000 - now : 0;
+    c.leftMs = c.lastWaIn ? new Date(c.lastWaIn.sent_at).getTime() + 24 * 3600 * 1000 - now : 0;
     c.open = c.customer_id ? `waOpen('customer',${c.customer_id})` : c.lead_id ? `waOpen('lead',${c.lead_id})` : '';
     return c;
   });
 }
 async function waUnanswered() {
-  if (!waOn() || !['admin', 'sales'].includes(profile.role)) return [];
-  try { return (await waConversations()).filter(c => c.waiting && !c.optOut); } catch (e) { return []; }
+  if (!convOn() || !['admin', 'sales'].includes(profile.role)) return [];
+  try { return (await waConversations()).filter(c => c.waiting && !(c.optOut && c.channel === 'whatsapp')); } catch (e) { return []; }
 }
 async function waBadgeRefresh(list) {
-  const b = document.getElementById('badge-whatsapp');
-  if (!b) return;
   const n = (list || await waUnanswered()).length;
-  b.textContent = n; b.classList.toggle('hidden', !n);
+  const b = document.getElementById('badge-whatsapp');
+  if (b) { b.textContent = n; b.classList.toggle('hidden', !n); }
+  _convTitle(n);
+  return n;
 }
 
-/* ---------- דף "וואטסאפ": שיחות, מותאם לטלפון ---------- */
+/* ---------- צליל ומונה בכותרת הלשונית (כשהמערכת פתוחה) ---------- */
+let _convBaseTitle = null, _convLastCount = null, _convTimer = null;
+function _convTitle(n) {
+  if (_convBaseTitle === null) _convBaseTitle = document.title.replace(/^\(\d+\)\s*/, '');
+  document.title = (n ? '(' + n + ') ' : '') + _convBaseTitle;
+}
+function _convBeep() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext; if (!Ctx) return;
+    const ctx = new Ctx(), o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine'; o.frequency.value = 880;
+    g.gain.setValueAtTime(0.0001, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.35);
+    o.connect(g); g.connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.4);
+    o.onended = () => { try { ctx.close(); } catch (e) { } };
+  } catch (e) { }
+}
+async function convWatchTick() {
+  if (!convOn() || !profile || !['admin', 'sales'].includes(profile.role)) return;
+  const list = await waUnanswered();
+  const n = await waBadgeRefresh(list);
+  if (_convLastCount !== null && n > _convLastCount) _convBeep();
+  _convLastCount = n;
+}
+function convWatchInit() {
+  if (_convTimer) clearInterval(_convTimer);
+  if (!convOn() || !profile || !['admin', 'sales'].includes(profile.role)) return;
+  convWatchTick();
+  _convTimer = setInterval(convWatchTick, 90 * 1000);
+}
+
+/* ---------- דף "וואטסאפ": שיחות בשני הערוצים, מותאם לטלפון ---------- */
 let _waTab = 'waiting';
 Pages.whatsapp = {
-  title: 'וואטסאפ',
+  title: 'שיחות',
   render: async (el) => {
     const isAdmin = profile.role === 'admin';
-    const switchHtml = isAdmin ? `<label style="display:flex;gap:8px;align-items:center;cursor:pointer;margin-bottom:10px">
-      <input type="checkbox" ${waOn() ? 'checked' : ''} onchange="waToggle(this.checked)" style="width:18px;height:18px">
-      שליחת וואטסאפ מהמערכת פעילה (דורש את הסודות WHATSAPP_TOKEN ו-WHATSAPP_PHONE_NUMBER_ID ותבניות מאושרות ב-Meta)</label>` : '';
-    if (!waOn()) { el.innerHTML = `<div class="card card-pad">${switchHtml}<p class="muted">שליחת וואטסאפ מהמערכת כבויה.</p></div>`; return; }
+    const switchHtml = isAdmin ? `<details class="wa-settings"><summary>הגדרות ערוצים</summary>
+      <label style="display:flex;gap:8px;align-items:center;cursor:pointer;margin:8px 0">
+        <input type="checkbox" ${waOn() ? 'checked' : ''} onchange="waToggle(this.checked)" style="width:18px;height:18px">
+        וואטסאפ מהמערכת פעיל (דורש את הסודות WHATSAPP_TOKEN ו-WHATSAPP_PHONE_NUMBER_ID ותבניות מאושרות ב-Meta)</label>
+      <label style="display:flex;gap:8px;align-items:center;cursor:pointer;margin:8px 0">
+        <input type="checkbox" ${emailConvOn() ? 'checked' : ''} onchange="waEmailToggle(this.checked)" style="width:18px;height:18px">
+        מיילים בשיחות פעילים (דורש את הסקריפט בתיבת המייל המשותפת והסוד EMAIL_INGEST_TOKEN)</label>
+      ${(cache.settings || {}).conv_email_mailbox ? `<div class="muted" style="font-size:.8rem">תיבת המייל של השיחות: <b dir="ltr">${esc(cache.settings.conv_email_mailbox)}</b></div>` : ''}
+      </details>` : '';
+    if (!convOn()) { el.innerHTML = `<div class="card card-pad">${switchHtml}<p class="muted">השיחות עם לקוחות כבויות במערכת.</p></div>`; return; }
     let convs = [];
     try { convs = await waConversations(); } catch (e) { el.innerHTML = `<div class="card card-pad">${switchHtml}<p class="muted">טבלת ההודעות עוד לא קיימת — יש להריץ את המיגרציה whatsapp_cloud.</p></div>`; return; }
-    const waiting = convs.filter(c => c.waiting && !c.optOut);
+    const waiting = convs.filter(c => c.waiting && !(c.optOut && c.channel === 'whatsapp'));
     waBadgeRefresh(waiting);
     const shown = _waTab === 'waiting' ? waiting : convs;
     const list = shown.map(c => {
-      const name = c.name || 'מספר לא מזוהה';
-      const tag = c.optOut ? '<span class="pill red">ביקש הסרה</span>'
-        : c.leftMs > 0 ? `<span class="pill green">אפשר לענות ${esc(_waLeft(c.leftMs))}</span>`
-          : '<span class="pill amber">החלון נסגר: רק תבנית</span>';
-      const lastTxt = (c.last.direction === 'out' ? 'נשלח: ' : '') + String(c.last.content || '').slice(0, 120);
-      const inner = `<span class="wa-av" aria-hidden="true">${esc(name.trim().charAt(0) || '?')}</span>
+      const name = c.name || (c.channel === 'email' ? c.email : '') || 'מספר לא מזוהה';
+      const chPills = [...c.chans].map(ch => `<span class="wa-ch wa-ch-${ch}">${WA_CH_LABEL[ch]}</span>`).join('');
+      const tag = c.channel === 'email' ? '<span class="pill">אפשר לענות תמיד</span>'
+        : c.optOut ? '<span class="pill red">ביקש הסרה</span>'
+          : c.leftMs > 0 ? `<span class="pill green">אפשר לענות ${esc(_waLeft(c.leftMs))}</span>`
+            : '<span class="pill amber">החלון נסגר: רק תבנית</span>';
+      const lastTxt = (c.last.direction === 'out' ? 'נשלח: ' : '') + (c.channel === 'email' && c.last.subject ? c.last.subject + ' · ' : '') + String(c.last.content || '').slice(0, 120);
+      const inner = `<span class="wa-av" aria-hidden="true">${esc(String(name).trim().charAt(0) || '?')}</span>
         <span class="wa-row-main"><span class="wa-row-top"><b>${esc(name)}</b><span class="muted">${esc(_waWhen(c.last.sent_at))}</span></span>
-        <span class="wa-row-last">${esc(lastTxt)}</span><span>${tag}</span></span>`;
+        <span class="wa-row-last">${esc(lastTxt)}</span><span class="wa-row-tags">${chPills}${tag}</span></span>`;
       return c.open ? `<button class="wa-row" onclick="${c.open}">${inner}</button>`
-        : `<div class="wa-row">${inner}<span class="muted" dir="ltr" style="font-size:.75rem">${esc(c.phone || '')}</span></div>`;
+        : `<div class="wa-row">${inner}<span class="muted" dir="ltr" style="font-size:.75rem">${esc(c.phone || c.email || '')}</span></div>`;
     }).join('');
     el.innerHTML = `<div class="card card-pad wa-inbox">${switchHtml}
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+        <b>שיחות עם לקוחות</b>
+        <button class="btn btn-sm" onclick="waNewConv()">+ שיחה חדשה</button>
+      </div>
       <div class="wa-tabs" role="tablist">
         <button role="tab" aria-selected="${_waTab === 'waiting'}" class="${_waTab === 'waiting' ? 'on' : ''}" onclick="_waTab='waiting';openPage('whatsapp')">מחכות לתשובה (${waiting.length})</button>
         <button role="tab" aria-selected="${_waTab === 'all'}" class="${_waTab === 'all' ? 'on' : ''}" onclick="_waTab='all';openPage('whatsapp')">כל השיחות (${convs.length})</button>
       </div>
       <div class="wa-list">${list || `<div class="empty">${_waTab === 'waiting' ? 'אין שיחות שמחכות לתשובה' : 'אין שיחות בשבוע האחרון'}</div>`}</div>
-      <p class="muted" style="font-size:.78rem;margin-top:8px">כל שיחה נשמרת גם בכרטיס הלקוח. אחרי הודעה של לקוח אפשר לענות לו חופשי במשך 24 שעות, ואחרי זה רק בתבנית.</p></div>`;
+      <p class="muted" style="font-size:.78rem;margin-top:8px">כל שיחה נשמרת גם בכרטיס הלקוח. התשובה יוצאת באותו ערוץ שבו הלקוח כותב. בוואטסאפ אפשר לענות חופשי 24 שעות מההודעה של הלקוח, ואחרי זה רק בתבנית.</p></div>`;
   }
 };
 
+/* ---------- שיחה חדשה: מהכרטיס או ממסך השיחות ---------- */
+// אם כבר יש שיחה עם הלקוח בערוץ שנבחר — נפתחת השיחה הקיימת (שיחה אחת רציפה לכל ערוץ)
+let _waNew = null;
+async function waStart(type, id) {
+  if (!convOn()) { toast('השיחות עם לקוחות כבויות במערכת', true); return; }
+  const col = type === 'customer' ? 'customer_id' : 'lead_id';
+  let has = [];
+  try { has = await run(db.from('whatsapp_messages').select('id').eq(col, id).limit(1)); } catch (e) { }
+  if (has.length) return waOpen(type, id);
+  return waNewConv(type, id);
+}
+async function waNewConv(type, id) {
+  _waNew = { type: type || null, id: id || null, name: '', results: [] };
+  if (type && id) { const ent = await _waLoadEntity(type, id); _waNew.name = ent ? ent.name : ''; }
+  _waNewRender();
+}
+function _waNewRender() {
+  const n = _waNew, modal = document.getElementById('viewModal');
+  const chans = [waOn() ? 'whatsapp' : null, emailConvOn() ? 'email' : null].filter(Boolean);
+  const pick = n.id ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>${esc(n.name || '')}</b>
+      <span class="muted">${n.type === 'customer' ? 'לקוח' : 'ליד'}</span>
+      ${n.fixed ? '' : '<button class="btn btn-sm btn-ghost" onclick="_waNew.id=null;_waNewRender()">החלפה</button>'}</div>`
+    : `<div class="field"><label for="waNewQ">לקוח או ליד</label><input id="waNewQ" placeholder="שם, טלפון או מייל" oninput="waNewSearch(this.value)" autocomplete="off"></div>
+       <div class="wa-list">${n.results.map((r, i) => `<button class="wa-row" onclick="waNewPick(${i})"><span class="wa-row-main"><b>${esc(r.name)}</b>
+         <span class="muted" style="font-size:.8rem">${r.type === 'customer' ? 'לקוח' : 'ליד'}${r.phone ? ' · <span dir="ltr">' + esc(r.phone) + '</span>' : ''}${r.email ? ' · <span dir="ltr">' + esc(r.email) + '</span>' : ''}</span></span></button>`).join('')}</div>`;
+  modal.innerHTML = `<h3>שיחה חדשה</h3>
+    ${pick}
+    ${n.id ? `<div class="field" style="margin-top:10px"><span style="font-weight:600">איך הלקוח ביקש להמשיך?</span>
+      <div class="wa-tabs" style="margin-top:6px">${chans.map(ch => `<button onclick="waNewGo('${ch}')">${ch === 'email' ? 'במייל' : 'בוואטסאפ'}</button>`).join('')}</div></div>
+      <p class="muted" style="font-size:.8rem">אם כבר יש שיחה בערוץ הזה, היא תיפתח ותמשיך מאותה נקודה. בוואטסאפ ההודעה הראשונה יוצאת בתבנית "בהמשך לשיחה". אם חסרים מספר או מייל, אפשר להוסיף אותם בשיחה והם יישמרו בכרטיס.</p>` : ''}
+    <div class="m-actions"><button class="btn btn-ghost" onclick="document.getElementById('viewBack').classList.remove('open')">סגירה</button></div>`;
+  document.getElementById('viewBack').classList.add('open');
+  const q = document.getElementById('waNewQ'); if (q) { q.value = n.q || ''; q.focus(); }
+}
+let _waNewT = null;
+function waNewSearch(q) {
+  _waNew.q = q;
+  clearTimeout(_waNewT);
+  _waNewT = setTimeout(async () => {
+    const t = String(q || '').trim().replace(/[,()%*]/g, '');
+    if (t.length < 2) { _waNew.results = []; _waNewRender(); return; }
+    const f = ['name', 'phone', 'email'].map(c => c + '.ilike.%' + t + '%').join(',');
+    let cs = [], ls = [];
+    try { cs = await run(db.from('customers').select('id,name,phone,email').or(f).limit(8)); } catch (e) { }
+    try { ls = await run(db.from('leads').select('id,name,phone,email').or(f).not('status', 'in', '("won","lost")').limit(8)); } catch (e) { }
+    _waNew.results = cs.map(r => ({ ...r, type: 'customer' })).concat(ls.map(r => ({ ...r, type: 'lead' })));
+    _waNewRender();
+  }, 300);
+}
+function waNewPick(i) { const r = _waNew.results[i]; if (!r) return; _waNew.type = r.type; _waNew.id = r.id; _waNew.name = r.name; _waNewRender(); }
+function waNewGo(ch) { if (!_waNew || !_waNew.id) return; waOpen(_waNew.type, _waNew.id, { channel: ch }); }
+
 /* ---------- קישור ישיר מהמייל: #wa=customer:12 / #wa=lead:5 / #wa=inbox ---------- */
 function waDeepLink() {
+  try { convWatchInit(); } catch (e) { }
   const m = /^#wa=(customer|lead|inbox)(?::(\d+))?$/.exec(location.hash || '');
   if (!m || !profile || !['admin', 'sales'].includes(profile.role)) return;
   history.replaceState(null, '', location.pathname + location.search);
@@ -302,6 +523,14 @@ async function waToggle(on) {
   await run(db.from('settings').upsert({ key: 'whatsapp_cloud_enabled', value: on ? '1' : '0' }));
   cache.settings.whatsapp_cloud_enabled = on ? '1' : '0';
   toast(on ? 'שליחת וואטסאפ הופעלה' : 'שליחת וואטסאפ כובתה');
+  convWatchInit();
+  openPage('whatsapp');
+}
+async function waEmailToggle(on) {
+  await run(db.from('settings').upsert({ key: 'conv_email_enabled', value: on ? '1' : '0' }));
+  cache.settings.conv_email_enabled = on ? '1' : '0';
+  toast(on ? 'מיילים בשיחות הופעלו' : 'מיילים בשיחות כובו');
+  convWatchInit();
   openPage('whatsapp');
 }
 
@@ -312,9 +541,9 @@ async function waToggle(on) {
     const wrapped = async function (id) {
       const r = await origC.apply(this, arguments);
       try {
-        if (waOn() && ['admin', 'sales'].includes(profile.role) && !document.getElementById('waBtn')) {
+        if (convOn() && ['admin', 'sales'].includes(profile.role) && !document.getElementById('waBtn')) {
           const menu = document.getElementById('ccMoreMenu');
-          const html = `<button id="waBtn" class="btn btn-sm btn-ghost" onclick="waOpen('customer',${id})">💬 וואטסאפ מהעיתון</button>`;
+          const html = `<button id="waBtn" class="btn btn-sm btn-ghost" onclick="waStart('customer',${id})">💬 שיחה עם הלקוח</button>`;
           if (menu) menu.insertAdjacentHTML('beforeend', html);
           else { const m = document.getElementById('viewModal'); if (m) { const d = document.createElement('div'); d.style.marginTop = '8px'; d.innerHTML = html; m.appendChild(d); } }
         }
@@ -329,9 +558,9 @@ async function waToggle(on) {
     const wrappedL = async function (id) {
       const r = await origL.apply(this, arguments);
       try {
-        if (waOn() && ['admin', 'sales'].includes(profile.role) && !document.getElementById('waLeadBtn')) {
+        if (convOn() && ['admin', 'sales'].includes(profile.role) && !document.getElementById('waLeadBtn')) {
           const acts = document.querySelector('#viewModal .m-actions');
-          const html = `<button id="waLeadBtn" class="btn btn-sm btn-ghost" onclick="waOpen('lead',${id})">💬 וואטסאפ מהעיתון</button>`;
+          const html = `<button id="waLeadBtn" class="btn btn-sm btn-ghost" onclick="waStart('lead',${id})">💬 שיחה עם הליד</button>`;
           if (acts) acts.insertAdjacentHTML('beforeend', html);
         }
       } catch (e) { console.error('wa lead btn', e); }

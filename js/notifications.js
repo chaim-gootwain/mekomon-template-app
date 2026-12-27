@@ -49,11 +49,11 @@ async function notifBuild() {
   if (role === 'sales') jobs.push(db.from('invoice_requests').select('id,raw_text,error_message,created_at').eq('status', 'rejected').eq('user_id', profile.id)
     .gte('created_at', new Date(Date.now() - 7 * 86400000).toISOString()).then(r => apprRejected = r.data || []));
   await Promise.all(jobs);
-  // וואטסאפ: שיחות שבהן הלקוח כתב ועוד לא ענו לו (whatsapp-cloud.js) — גם מונה בתפריט
+  // שיחות (וואטסאפ ומייל) שבהן הלקוח כתב ועוד לא ענו לו (whatsapp-cloud.js) — גם מונה בתפריט
   if (canSales && typeof waUnanswered === 'function') {
     try {
       const wa = await waUnanswered();
-      wa.forEach(c => items.push({ type: 'wa', prio: 0, icon: '💬', text: 'מחכה לתשובה בוואטסאפ — ' + (c.name || 'מספר לא מזוהה'),
+      wa.forEach(c => items.push({ type: 'wa', prio: 0, icon: '💬', text: 'מחכה לתשובה ' + (c.channel === 'email' ? 'במייל' : 'בוואטסאפ') + ' — ' + (c.name || c.email || 'מספר לא מזוהה'),
         sub: esc(String(c.last.content || '').slice(0, 80)), onclick: c.open || "openPage('whatsapp')" }));
       if (typeof waBadgeRefresh === 'function') waBadgeRefresh(wa);
     } catch (e) { }

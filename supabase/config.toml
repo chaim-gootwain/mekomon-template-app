@@ -99,3 +99,11 @@ verify_jwt = true
 [functions.whatsapp-webhook]
 # הודעות וסטטוסים מ-Meta — ציבורי, מאמת לפי חתימת X-Hub-Signature-256 (WHATSAPP_APP_SECRET)
 verify_jwt = false
+
+[functions.email-ingest]
+# מיילים של לקוחות מתיבת העיתון (סקריפט Google) — ציבורי, מאמת לפי x-ingest-token (EMAIL_INGEST_TOKEN)
+verify_jwt = false
+
+[functions.conv-email-send]
+# מייל ללקוח/ליד ממסך השיחות — מנהל או איש מכירות מחובר
+verify_jwt = true
