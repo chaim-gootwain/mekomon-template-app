@@ -538,17 +538,34 @@ function telephonyOn() {
   const v = cache.settings.telephony_enabled;
   return v === '1' || v === 1 || v === true || v === 'true';
 }
+/* ספק החיוג: 'voicenter' (ברירת מחדל, call-dial) או 'technoline' (technoline-dial) */
+function dialProvider() {
+  return cache.settings.dial_provider === 'technoline' ? 'technoline' : 'voicenter';
+}
 /* כפתור חייגן — מחזיר '' כשהטלפוניה כבויה.
    entityType/entityId (רשות): 'customer'/'lead' + id, לייחוס השיחה ביומן */
 function phoneBtn(phone, entityType, entityId) {
   if (!telephonyOn() || !phone) return '';
   const ctx = entityType && entityId != null ? `,'${entityType}',${Number(entityId)}` : '';
-  return `<button class="btn btn-sm btn-ghost" title="חייג דרך Voicenter" onclick="event.stopPropagation();phoneCall('${esc(String(phone))}'${ctx})">📞 חייג</button>`;
+  return `<button class="btn btn-sm btn-ghost" title="חייג דרך ${dialProvider() === 'technoline' ? 'טכנוליין' : 'Voicenter'}" onclick="event.stopPropagation();phoneCall('${esc(String(phone))}'${ctx})">📞 חייג</button>`;
 }
 async function phoneCall(phone, entityType, entityId) {
   const target = normPhone(phone);
   if (!target) { toast('אין מספר תקין לחיוג', true); return; }
   toast('מחייג ל-' + phone + '...');
+  if (dialProvider() === 'technoline') {
+    try {
+      const { data, error } = await db.functions.invoke('technoline-dial', {
+        body: { target, entityType: entityType || null, entityId: entityId ?? null } });
+      if (error) throw error;
+      if (!data || !data.ok) { toast((data && data.note) || 'החיוג נכשל', true); return; }
+      toast('☎ השלוחה שלך מצלצלת — ענה כדי להתחבר ללקוח');
+    } catch (e) {
+      console.error('technoline-dial', e);
+      toast('החיוג דרך טכנוליין נכשל, נסו שוב', true);
+      return;
+    }
+  } else
   try {
     const { error } = await db.functions.invoke('call-dial', { body: { target } });
     if (error) throw error;

@@ -38,7 +38,7 @@ const FN = '@@SUPABASE_URL@@/functions/v1/newsletter-public';
 const t = new URLSearchParams(location.search).get('t') || '';
 const box = document.getElementById('box');
 const okToken = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(t);
-if (!okToken || FN.startsWith('PASTE') || FN.startsWith('@@')) {
+if (!okToken || FN.startsWith('PASTE') || FN.indexOf('\x40\x40') === 0) {
   box.innerHTML = '<h2>הקישור לא תקין</h2><p>להסרה אפשר פשוט להשיב למייל ולכתוב "הסר".</p>';
 }
 async function act(a) {
