@@ -608,3 +608,18 @@ div.wa-row { cursor: default; }
   .wa-chat { min-height: calc(100vh - 120px); }
   .wa-thread { max-height: none; }
 }
+
+/* ===== שיחות: מייל באותו חלון ===== */
+.wa-banner.wa-mail { background: #e7eafb; color: #2b3990; }
+.wa-msg.wa-email.wa-in { border: 1px solid #c7d2fe; }
+.wa-msg.wa-email.wa-out { background: #e7eafb; }
+.wa-tpl-mail { color: #2b3990; }
+.wa-sep { display: flex; justify-content: center; margin: 4px 0; }
+.wa-sep span { font-size: .72rem; color: #4a5068; background: #fff; border-radius: 8px; padding: 2px 10px; }
+.wa-send-mail { background: var(--brand); border-color: var(--brand); }
+.wa-row-tags { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.wa-ch { font-size: .72rem; font-weight: 700; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; }
+.wa-ch-whatsapp { color: #1e6b3a; }
+.wa-ch-email { color: #2b3990; }
+.wa-settings { margin-bottom: 10px; font-size: .88rem; }
+.wa-settings summary { cursor: pointer; color: #4a5068; }

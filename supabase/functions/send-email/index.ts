@@ -76,7 +76,12 @@ Deno.serve(async (req)=>{
         error: "forbidden"
       }, 403);
     }
-    const { to, subject, body, html, customer_id, attachments, attach_document_id } = await req.json();
+    const { to, subject, body, html, customer_id, attachments, attach_document_id, reply_to, in_reply_to } = await req.json();
+    // שיחות עם לקוחות (conv-email-send): "השב אל" לתיבה שהמיילים נקלטים ממנה, ותשובה
+    // באותו שרשור. רק בקריאה פנימית מהשרת — לא מהדפדפן.
+    const replyTo = isInternal && /^[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+$/.test(String(reply_to || "")) ? String(reply_to) : "@@PAPER_EMAIL@@";
+    const inReplyTo = isInternal && /^<?[^<>\s"]+@[^<>\s"]+>?$/.test(String(in_reply_to || ""))
+      ? "<" + String(in_reply_to).replace(/^<|>$/g, "") + ">" : "";
     let dest = String(to || "").trim();
     if (!dest && customer_id) {
       const { data: cust } = await admin.from("customers").select("email").eq("id", customer_id).single();
@@ -156,7 +161,8 @@ Deno.serve(async (req)=>{
       const parts = [
         "From: " + user,
         "To: " + destClean,
-        "Reply-To: @@PAPER_EMAIL@@",
+        "Reply-To: " + replyTo,
+        ...(inReplyTo ? ["In-Reply-To: " + inReplyTo, "References: " + inReplyTo] : []),
         "Subject: " + _E + _b64s(subjClean) + "?=",
         "Date: " + new Date().toUTCString(),
         "MIME-Version: 1.0",
@@ -240,7 +246,7 @@ Deno.serve(async (req)=>{
     await client.send({
       from: user,
       to: dest,
-      replyTo: "@@PAPER_EMAIL@@",
+      replyTo,
       subject: subjSafe,
       content: String(body || ""),
       html: html ? String(html) : undefined,
