@@ -69,7 +69,7 @@ async function waOpen(type, id) {
 
 function _waKindAllowed(kind) {
   const e = _wa.ent;
-  if ((kind === 'offer_followup' || kind === 'offer_first') && e.wa_opt_out_at) return 'הלקוח ביקש הסרה';
+  if ((kind === 'offer_followup' || kind === 'offer_first' || kind === 'ad_clip') && e.wa_opt_out_at) return 'הלקוח ביקש הסרה';
   if (kind === 'offer_first' && !e.wa_consent_at) return 'צריך הסכמה מסומנת';
   if ((kind === 'ad_clip' || kind === 'invoice_payment') && _wa.type !== 'customer') return 'ללקוח בלבד';
   if (kind === 'ad_clip' && !_wa.issues.length) return 'אין מודעות בגיליונות';
