@@ -1,0 +1,252 @@
+/* ============================================================
+   ערכת נושא "זכוכית" (מואר) + "לילה זוהר" (מוחשך)
+   ------------------------------------------------------------
+   נטען אחרי style.css ודורס את המראה הכללי בלבד: רקע, תפריט צד,
+   כרטיסים, טבלאות, כפתורים, שדות וחלונות. צבעי המותג של כל מופע
+   (--brand וכו') נשמרים, והם צובעים את הכפתור הראשי ואת הפריט הפעיל.
+   המצב נבחר במתג שבתחתית התפריט ונשמר בדפדפן (localStorage: mk_theme),
+   ונקבע על <html data-theme="light|dark"> כבר בטעינה, בלי הבהוב.
+   ============================================================ */
+
+/* ---------- משתני ערכה: מואר (ברירת מחדל) ---------- */
+html {
+  --th-bg: #EEF3FB;
+  --th-ink: #1B2A44;
+  --th-mut: #55627A;
+  --th-pan: rgba(255,255,255,.62);
+  --th-pan-solid: rgba(255,255,255,.94);
+  --th-bd: rgba(255,255,255,.85);
+  --th-ln: rgba(30,78,140,.10);
+  --th-hov: rgba(255,255,255,.78);
+  --th-on: #ffffff;
+  --th-glow: rgba(40,60,110,.12);
+  --th-input: rgba(255,255,255,.82);
+  --th-b1: #9CC9FF;
+  --th-b2: #D9C6FF;
+  --th-b3: #FFD8C2;
+  --th-bo: .75;
+  --th-cta2: #8A63F0;
+}
+
+/* ---------- משתני ערכה: מוחשך ---------- */
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --th-bg: #0A0D18;
+  --th-ink: #E8EAF2;
+  --th-mut: #A3ABC0;
+  --th-pan: rgba(255,255,255,.045);
+  --th-pan-solid: #141828;
+  --th-bd: rgba(255,255,255,.09);
+  --th-ln: rgba(255,255,255,.07);
+  --th-hov: rgba(140,155,255,.09);
+  --th-on: rgba(124,140,255,.20);
+  --th-glow: rgba(110,130,255,.22);
+  --th-input: rgba(255,255,255,.05);
+  --th-b1: rgba(90,110,255,.55);
+  --th-b2: rgba(170,90,255,.40);
+  --th-b3: rgba(60,140,255,.28);
+  --th-bo: .6;
+  /* צבעי בסיס של המערכת במצב מוחשך */
+  --ink: #E8EAF2;
+  --muted: #A3ABC0;
+  --line: rgba(255,255,255,.08);
+  --card: #141828;
+  --bg: #0A0D18;
+  --brand-dark: color-mix(in srgb, var(--brand) 35%, #ffffff);
+  --brand-light: color-mix(in srgb, var(--brand) 20%, transparent);
+}
+
+/* ---------- רקע: כתמי צבע רכים שזזים לאט ---------- */
+html, body { background: var(--th-bg); }
+body { font-family: 'Rubik', 'Assistant', 'Heebo', 'Segoe UI', 'Arial Hebrew', Arial, sans-serif; color: var(--th-ink); }
+body::before, body::after {
+  content: ''; position: fixed; z-index: 0; pointer-events: none; border-radius: 50%;
+  filter: blur(80px); opacity: var(--th-bo);
+  animation: th-drift 20s ease-in-out infinite alternate;
+  transition: background .8s, opacity .8s;
+}
+body::before { width: 560px; height: 560px; top: -160px; right: -100px;
+  background: radial-gradient(circle, var(--th-b1), transparent 70%); }
+body::after { width: 520px; height: 520px; bottom: -180px; left: -140px;
+  background: radial-gradient(circle, var(--th-b2), transparent 70%); animation-delay: -8s; }
+.layout { position: relative; z-index: 1; }
+.main { background: transparent !important; }
+.layout::before {
+  content: ''; position: fixed; z-index: -1; pointer-events: none; border-radius: 50%;
+  width: 420px; height: 420px; bottom: 10%; right: 35%; filter: blur(90px); opacity: var(--th-bo);
+  background: radial-gradient(circle, var(--th-b3), transparent 70%);
+  animation: th-drift 24s ease-in-out infinite alternate-reverse;
+}
+
+/* מעבר רך בין מואר למוחשך */
+html.th-anim, html.th-anim * {
+  transition: background-color .45s ease, color .45s ease, border-color .45s ease, box-shadow .3s ease !important;
+}
+
+/* ---------- תפריט צד מזכוכית ---------- */
+.sidebar {
+  background: var(--th-pan) !important; color: var(--th-ink);
+  backdrop-filter: blur(18px) saturate(140%); -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid var(--th-bd); box-shadow: 0 8px 30px var(--th-glow);
+  margin: 14px; border-radius: 22px; height: calc(100vh - 28px); top: 14px;
+}
+.sidebar::after { display: none !important; }
+.sidebar .brand { color: var(--th-ink) !important; }
+.sidebar .brand small { color: var(--th-mut) !important; opacity: 1; }
+.sidebar nav button { color: var(--th-mut) !important; border-radius: 12px; transition: background .2s, color .2s, transform .2s; }
+.sidebar nav button:hover { background: var(--th-hov) !important; color: var(--th-ink) !important; transform: translateX(-2px); }
+.sidebar nav button.active {
+  background: var(--th-on) !important; color: var(--th-ink) !important; font-weight: 600;
+  box-shadow: 0 4px 14px var(--th-glow), inset -3px 0 0 var(--brand);
+}
+.sidebar nav button.nav-group { color: var(--th-mut) !important; letter-spacing: .5px; text-transform: none; }
+.sidebar nav button .badge { background: var(--brand); }
+.nav-ico { display: inline-flex; width: 20px; justify-content: center; }
+.nav-ico svg { width: 19px; height: 19px; }
+.sidebar .user-box { border-top: 1px solid var(--th-ln) !important; }
+.sidebar .user-box .name { color: var(--th-ink) !important; }
+.sidebar .user-box .role { color: var(--th-mut) !important; opacity: 1; }
+.sidebar .user-box .actions button {
+  background: var(--th-hov) !important; color: var(--th-ink) !important; border: 1px solid var(--th-bd) !important;
+  border-radius: 10px;
+}
+.sidebar .user-box .actions button.clocked { background: var(--ok) !important; color: #fff !important; }
+
+/* מתג מואר / מוחשך */
+.theme-toggle {
+  display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 10px; min-height: 44px;
+  padding: 0 12px; border-radius: 12px; border: 1px solid var(--th-bd); background: var(--th-hov);
+  color: var(--th-ink); font: inherit; font-size: .86rem; cursor: pointer;
+}
+.theme-toggle svg { width: 18px; height: 18px; flex-shrink: 0; }
+.theme-toggle .tt-track {
+  margin-right: auto; width: 40px; height: 22px; border-radius: 99px; position: relative;
+  background: var(--th-on); border: 1px solid var(--th-bd);
+}
+.theme-toggle .tt-knob {
+  position: absolute; top: 2px; right: 2px; width: 16px; height: 16px; border-radius: 50%;
+  background: linear-gradient(135deg, var(--brand), var(--th-cta2));
+  transition: right .35s cubic-bezier(.3,1.4,.5,1);
+}
+html[data-theme="dark"] .theme-toggle .tt-knob { right: 20px; }
+.theme-toggle .tt-moon { display: none; }
+html[data-theme="dark"] .theme-toggle .tt-sun { display: none; }
+html[data-theme="dark"] .theme-toggle .tt-moon { display: block; }
+
+/* ---------- כותרות: Suez One (כמו בסטודיו המודעות), טקסט: Rubik ---------- */
+.topbar h1, .page-head h2, .modal h3, .sidebar .brand, .auth-card .paper-name, .stat .num, .kanban-col h4 {
+  font-family: 'Suez One', 'Rubik', Georgia, serif !important; font-weight: 400 !important; letter-spacing: 0;
+}
+.sidebar .brand small { font-family: 'Rubik', 'Assistant', sans-serif; }
+
+/* ---------- סרגל עליון ---------- */
+.topbar {
+  background: transparent !important; border-bottom: none !important; box-shadow: none !important;
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+}
+.topbar h1, .page-head h2 { color: var(--th-ink) !important; }
+.topbar .search-wrap input { background: var(--th-pan) !important; border: 1px solid var(--th-bd); color: var(--th-ink); }
+
+/* ---------- כרטיסים, קוביות וחלונות מזכוכית ---------- */
+.card, .stat, .cc-kpi, .kanban-card, .fp-page, .fp-cat {
+  background: var(--th-pan) !important; color: inherit;
+  backdrop-filter: blur(18px) saturate(140%); -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid var(--th-bd) !important; box-shadow: 0 8px 28px var(--th-glow) !important;
+}
+.card { border-radius: 20px; animation: th-rise .55s cubic-bezier(.2,.9,.3,1.2) both; }
+.stat { border-radius: 20px; border-right: 1px solid var(--th-bd) !important; animation: th-rise .55s cubic-bezier(.2,.9,.3,1.2) both; }
+.stats .stat:nth-child(2) { animation-delay: .06s; }
+.stats .stat:nth-child(3) { animation-delay: .12s; }
+.stats .stat:nth-child(4) { animation-delay: .18s; }
+.card:hover, .stat:hover { box-shadow: 0 0 0 1px var(--th-glow), 0 16px 40px var(--th-glow) !important; }
+.stat:hover { transform: translateY(-3px); }
+.stat .num { color: var(--th-ink) !important; }
+.stat .lbl { color: var(--th-mut) !important; }
+.kanban-col { background: var(--th-ln) !important; border-radius: 16px; }
+.kanban-col h4, .form-section, .modal h3 { color: var(--th-ink) !important; }
+.modal { background: var(--th-pan-solid) !important; color: var(--th-ink); border: 1px solid var(--th-bd);
+  border-radius: 20px; backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
+  animation: th-pop .28s cubic-bezier(.2,.9,.3,1.2) both; }
+.modal-back { background: rgba(10,14,30,.35); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+.toast { background: var(--th-pan-solid) !important; color: var(--th-ink) !important; border: 1px solid var(--th-bd);
+  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
+.toast.err { background: var(--danger) !important; color: #fff !important; }
+
+/* ---------- טבלאות ---------- */
+table.data th { background: transparent !important; color: var(--th-mut) !important; font-weight: 500; border-bottom: 1px solid var(--th-ln); }
+table.data td { border-bottom: 1px solid var(--th-ln); }
+table.data tbody tr { animation: th-fade .4s ease both; }
+table.data tbody tr:nth-child(2) { animation-delay: .03s; }
+table.data tbody tr:nth-child(3) { animation-delay: .06s; }
+table.data tbody tr:nth-child(4) { animation-delay: .09s; }
+table.data tbody tr:nth-child(n+5) { animation-delay: .12s; }
+table.data tbody tr:hover td { background: var(--th-hov) !important; }
+
+/* ---------- כפתורים ---------- */
+.btn {
+  background: linear-gradient(135deg, var(--brand), var(--th-cta2)) !important; color: #fff;
+  border-radius: 999px; box-shadow: 0 4px 14px color-mix(in srgb, var(--brand) 30%, transparent);
+}
+.btn:hover { transform: translateY(-1px); box-shadow: 0 8px 24px color-mix(in srgb, var(--th-cta2) 40%, transparent); }
+.btn:active { transform: translateY(0) scale(.98); }
+.btn-ghost, .btn-danger-ghost { background: var(--th-pan) !important; box-shadow: none; }
+.btn-ghost { color: var(--th-ink) !important; border: 1px solid var(--th-bd) !important; }
+.btn-ghost:hover { background: var(--th-hov) !important; }
+.btn-danger-ghost { color: var(--danger) !important; }
+.btn-gold { background: var(--accent) !important; }
+.tabs { border-bottom-color: var(--th-ln); }
+.tabs button { color: var(--th-mut); }
+.tabs button.active { color: var(--th-ink) !important; border-bottom-color: var(--brand) !important; }
+.tabs button:hover:not(.active) { background: var(--th-hov) !important; color: var(--th-ink) !important; }
+
+/* ---------- שדות ---------- */
+input, select, textarea {
+  background: var(--th-input); color: var(--th-ink); border-color: var(--th-ln); border-radius: 12px;
+  transition: border-color .2s, box-shadow .2s;
+}
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 25%, transparent); }
+label { color: var(--th-mut); }
+
+/* ---------- תגיות ---------- */
+.pill { background: var(--th-ln); color: var(--th-mut); font-weight: 500; }
+.pill.blue { background: color-mix(in srgb, var(--brand) 14%, transparent); color: var(--brand-dark); }
+.pill.green { background: rgba(31,122,77,.13); color: #1F6E46; }
+.pill.red { background: rgba(192,57,43,.13); color: #A1271B; }
+.pill.amber { background: rgba(211,84,0,.13); color: #8E3D00; }
+html[data-theme="dark"] .pill.green { color: #6EE7B7; background: rgba(110,231,183,.12); }
+html[data-theme="dark"] .pill.red { color: #FF9A9A; background: rgba(255,120,120,.13); }
+html[data-theme="dark"] .pill.amber { color: #FCD34D; background: rgba(251,191,36,.13); }
+html[data-theme="dark"] .pill.gold { background: rgba(251,191,36,.13); }
+
+/* ---------- מוחשך: רקעים לבנים שנכתבו ישירות בקוד ---------- */
+html[data-theme="dark"] [style*="background:#fff"],
+html[data-theme="dark"] [style*="background: #fff"],
+html[data-theme="dark"] [style*="background:#ffffff"],
+html[data-theme="dark"] [style*="background: #ffffff"],
+html[data-theme="dark"] [style*="background:white"],
+html[data-theme="dark"] [style*="background:var(--card,#fff)"] {
+  background: var(--th-pan-solid) !important; color: var(--th-ink);
+}
+html[data-theme="dark"] .modal-back { background: rgba(0,0,0,.55); }
+html[data-theme="dark"] .timeline li::before { border-color: var(--th-bg); }
+
+/* ---------- תנועה ---------- */
+@keyframes th-drift { to { transform: translate(60px, 40px) scale(1.15); } }
+@keyframes th-rise { from { opacity: 0; transform: translateY(12px); } }
+@keyframes th-fade { from { opacity: 0; } }
+@keyframes th-pop { from { opacity: 0; transform: translateY(10px) scale(.98); } }
+@media (prefers-reduced-motion: reduce) {
+  body::before, body::after, .layout::before, .card, .stat, .modal, table.data tbody tr { animation: none !important; }
+  .stat:hover, .btn:hover, .sidebar nav button:hover { transform: none; }
+}
+
+/* ---------- נייד: התפריט עובר למעלה ---------- */
+@media (max-width: 820px) {
+  .sidebar { margin: 8px; height: auto; top: auto; border-radius: 18px; }
+  .sidebar nav .nav-sec.open .nav-items { border-top-color: var(--th-ln) !important; }
+  .sidebar nav button.nav-group { background: var(--th-hov) !important; }
+  .theme-toggle { width: auto; margin-top: 0; }
+}
+
+/* מסכי כניסה מעל כתמי הרקע */
+.center-screen { position: relative; z-index: 1; }
