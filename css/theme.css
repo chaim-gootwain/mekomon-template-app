@@ -133,12 +133,18 @@ html[data-theme="dark"] .theme-toggle .tt-knob { right: 20px; }
 html[data-theme="dark"] .theme-toggle .tt-sun { display: none; }
 html[data-theme="dark"] .theme-toggle .tt-moon { display: block; }
 
+/* ---------- כותרות: Suez One (כמו בסטודיו המודעות), טקסט: Rubik ---------- */
+.topbar h1, .page-head h2, .modal h3, .sidebar .brand, .auth-card .paper-name, .stat .num, .kanban-col h4 {
+  font-family: 'Suez One', 'Rubik', Georgia, serif !important; font-weight: 400 !important; letter-spacing: 0;
+}
+.sidebar .brand small { font-family: 'Rubik', 'Assistant', sans-serif; }
+
 /* ---------- סרגל עליון ---------- */
 .topbar {
   background: transparent !important; border-bottom: none !important; box-shadow: none !important;
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
 }
-.topbar h1, .page-head h2 { color: var(--th-ink) !important; font-weight: 500; }
+.topbar h1, .page-head h2 { color: var(--th-ink) !important; }
 .topbar .search-wrap input { background: var(--th-pan) !important; border: 1px solid var(--th-bd); color: var(--th-ink); }
 
 /* ---------- כרטיסים, קוביות וחלונות מזכוכית ---------- */
@@ -154,7 +160,7 @@ html[data-theme="dark"] .theme-toggle .tt-moon { display: block; }
 .stats .stat:nth-child(4) { animation-delay: .18s; }
 .card:hover, .stat:hover { box-shadow: 0 0 0 1px var(--th-glow), 0 16px 40px var(--th-glow) !important; }
 .stat:hover { transform: translateY(-3px); }
-.stat .num { color: var(--th-ink) !important; font-weight: 500; }
+.stat .num { color: var(--th-ink) !important; }
 .stat .lbl { color: var(--th-mut) !important; }
 .kanban-col { background: var(--th-ln) !important; border-radius: 16px; }
 .kanban-col h4, .form-section, .modal h3 { color: var(--th-ink) !important; }
