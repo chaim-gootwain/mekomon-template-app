@@ -42,6 +42,37 @@ const NAV = [
 { id: 'settings', title: 'הגדרות', icon: '⚙️', roles: ['admin'], group: 'ניהול' },
 ];
 
+/* אייקוני קו לתפריט (במקום האימוג'י). פריט בלי אייקון כאן מציג את האימוג'י שלו */
+const NAV_SVG = {
+dash: 'M3 11l9-8 9 8M5 10v10h14V10',
+leads: 'M5 4h4l2 5-2.5 1.5a11 11 0 005 5L15 13l5 2v4a2 2 0 01-2 2A16 16 0 013 6a2 2 0 012-2',
+customers: 'M16 19v-1a4 4 0 00-4-4H6a4 4 0 00-4 4v1M9 10a3 3 0 100-6 3 3 0 000 6M22 19v-1a4 4 0 00-3-3.9M16 4.1a3 3 0 010 5.8',
+contracts: 'M14 3H6v18h12V7zM14 3v4h4M9 13h6M9 17h6',
+quotes: 'M9 4h6v3H9zM7 5H5v16h14V5h-2M9 12h6M9 16h4',
+whatsapp: 'M21 12a8 8 0 01-11.8 7L4 20l1.1-4.7A8 8 0 1121 12z',
+ads: 'M3 10v4h4l6 4V6L7 10zM17 9a4 4 0 010 6',
+graphics: 'M12 21a9 9 0 110-18c5 0 9 3.6 9 8a4 4 0 01-4 4h-2a2 2 0 00-1 3.7A1.5 1.5 0 0112 21zM7.5 11h.01M10 7h.01M15 7h.01',
+committee: 'M12 3l9 4-9 4-9-4zM5 9v6c0 2 3 4 7 4s7-2 7-4V9',
+issues: 'M4 5h13v14H6a2 2 0 01-2-2zM17 8h3v9a2 2 0 01-2 2M7 9h7M7 13h7M7 16h4',
+articles: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
+archive: 'M3 4h18v5H3zM5 9v11h14V9M10 13h4',
+finhub: 'M3 6h18v12H3zM12 15a3 3 0 100-6 3 3 0 000 6M6 9h.01M18 15h.01',
+billing: 'M3 6h18v12H3zM3 10h18M7 15h3',
+commissions: 'M7 11l3-3 4 4 7-7M14 5h7v7',
+cashflow: 'M3 17l6-6 4 4 8-8M3 21h18',
+reports: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
+attendance: 'M12 7v5l3 2M12 21a9 9 0 100-18 9 9 0 000 18z',
+agents: 'M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2M12 11a4 4 0 100-8 4 4 0 000 8',
+'agent-perf': 'M3 20h18M6 16l4-6 4 3 5-8',
+users: 'M16 19v-1a4 4 0 00-4-4H6a4 4 0 00-4 4v1M9 10a3 3 0 100-6 3 3 0 000 6M22 19v-1a4 4 0 00-3-3.9M16 4.1a3 3 0 010 5.8',
+settings: 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M14 4v4M8 10v4M16 16v4'
+};
+function navIconHtml(n) {
+const d = NAV_SVG[n.id];
+if (!d) return n.icon;
+return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+}
+
 let currentPage = 'dash';
 
 /* ---------- 1. אתחול וזרימת התחברות ---------- */
@@ -244,7 +275,7 @@ if (n.group) html += `<div class="nav-sec${openGroups.includes(n.group) ? ' open
 lastGroup = n.group;
 }
 html += `<button id="nav-${n.id}" onclick="openPage('${n.id}')">
-<span>${n.icon}</span> ${n.title} <span class="badge hidden" id="badge-${n.id}"></span>
+<span class="nav-ico">${navIconHtml(n)}</span> ${n.title} <span class="badge hidden" id="badge-${n.id}"></span>
 </button>`;
 });
 if (lastGroup) html += '</div></div>';
