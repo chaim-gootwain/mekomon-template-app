@@ -8,6 +8,9 @@
 //   "הסרה" (כפתור או מילה) → wa_opt_out_at בכרטיס, ולא נשלחות אליו הצעות.
 //   "כן, אשמח" / "כן, נמשיך כאן" → הסכמה בכרטיס (אם עוד לא סומנה).
 // סטטוס (sent/delivered/read/failed) → מעדכן את ההודעה היוצאת, רק קדימה (לא נקרא → נשלח).
+// התראה במייל: לקוח שכתב → מייל לאיש המכירות שלו (בלי סוכן / מספר לא מזוהה → למנהלים),
+//   עם תחילת ההודעה וקישור ישר לשיחה. פעם אחת לכל רצף (לא שוב תוך 30 דקות מאותו מספר).
+//   כיבוי: settings.whatsapp_reply_email='0'. הקישור נבנה מ-settings.app_base_url.
 // verify_jwt=false (Meta לא שולחים JWT) — האימות הוא החתימה.
 // ============================================================
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
@@ -39,6 +42,23 @@ export function statusesBelow(status) {
   if (status === 'failed') return ['sent', 'delivered'];
   return Object.keys(STATUS_RANK).filter((k) => k !== 'failed' && STATUS_RANK[k] < r);
 }
+// קישור ישיר לשיחה במערכת (נפתח אחרי ההתחברות — whatsapp-cloud.js / waDeepLink)
+export function replyLink(base, entity) {
+  const b = String(base || '').replace(/\/+$/, '');
+  if (!/^https:\/\//.test(b)) return '';
+  if (entity && entity.type && Number(entity.id) > 0) return `${b}/#wa=${entity.type}:${Number(entity.id)}`;
+  return `${b}/#wa=inbox`;
+}
+export function replyEmail(name, text, link) {
+  const who = String(name || 'לקוח').slice(0, 80);
+  const preview = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  return {
+    subject: `💬 ${who} ענה בוואטסאפ`,
+    body: `${who} כתב בוואטסאפ:\n\n"${preview}"\n\n` +
+      (link ? `לפתיחת השיחה: ${link}\n\n` : '') +
+      'אפשר לענות לו חופשי עד 24 שעות מההודעה הזו.\n\n— @@PAPER_NAME@@'
+  };
+}
 async function hmacHex(secret, raw) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const sig = await crypto.subtle.sign('HMAC', key, raw);
@@ -52,6 +72,50 @@ export async function signatureOk(secret, raw, header) {
   let diff = 0;
   for (let i = 0; i < want.length; i++) diff |= want.charCodeAt(i) ^ got.charCodeAt(i);
   return diff === 0;
+}
+
+// מייל לאיש המכירות כשלקוח עונה — כשל כאן לעולם לא מפיל את קליטת ההודעה
+async function notifyReply(svc, { cust, lead, from, text, msgId }) {
+  const { data: setRows } = await svc.from('settings').select('key,value').in('key', ['whatsapp_reply_email', 'app_base_url']);
+  const st = Object.fromEntries((setRows || []).map((r) => [r.key, r.value]));
+  if (String(st.whatsapp_reply_email ?? '1') === '0') return;
+  // רצף: אם כבר הגיעה הודעה מהמספר הזה ב-30 הדקות האחרונות — כבר נשלח מייל
+  const since = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+  const { data: recent } = await svc.from('whatsapp_messages').select('id').eq('direction', 'in').eq('from_phone', from)
+    .neq('whatsapp_message_id', msgId).gte('created_at', since).limit(1);
+  if (recent?.length) return;
+  const ent = cust ? { type: 'customer', id: cust.id, agent_id: cust.agent_id } : lead ? { type: 'lead', id: lead.id, agent_id: lead.agent_id } : null;
+  let name = '';
+  if (ent) {
+    const { data: row } = await svc.from(ent.type === 'customer' ? 'customers' : 'leads').select('name').eq('id', ent.id).maybeSingle();
+    name = row?.name || '';
+  }
+  // נמענים: איש המכירות של הכרטיס; אין סוכן או אין לו משתמש → כל המנהלים הפעילים
+  let profileIds = [];
+  if (ent?.agent_id) {
+    const { data: ag } = await svc.from('agents').select('profile_id').eq('id', ent.agent_id).maybeSingle();
+    if (ag?.profile_id) profileIds = [ag.profile_id];
+  }
+  if (!profileIds.length) {
+    const { data: admins } = await svc.from('profiles').select('id').eq('role', 'admin').eq('active', true).limit(10);
+    profileIds = (admins || []).map((a) => a.id);
+  }
+  const emails = [];
+  for (const pid of profileIds) {
+    const { data } = await svc.auth.admin.getUserById(pid);
+    const e = String(data?.user?.email || '').trim();
+    if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) && !emails.includes(e)) emails.push(e);
+  }
+  if (!emails.length) return;
+  const mail = replyEmail(name || ('+' + from), text, replyLink(st.app_base_url, ent));
+  const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  for (const to of emails) {
+    await fetch(Deno.env.get('SUPABASE_URL') + '/functions/v1/send-email', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key, apikey: key },
+      body: JSON.stringify({ to, subject: mail.subject, body: mail.body })
+    }).catch((e) => console.error('whatsapp-webhook mail', e));
+  }
 }
 
 if (typeof Deno !== 'undefined' && Deno.serve) Deno.serve(async (req) => {
@@ -113,6 +177,9 @@ if (typeof Deno !== 'undefined' && Deno.serve) Deno.serve(async (req) => {
             whatsapp_message_id: m.id
           });
           if (insErr && String(insErr.code) === '23505') continue; // Meta שלחו שוב את אותה הודעה
+          if (!insErr && !isOptOut(text)) {
+            try { await notifyReply(svc, { cust, lead, from, text, msgId: m.id }); } catch (e) { console.error('whatsapp-webhook notify', e); }
+          }
 
           const custIds = (matches || []).filter((x) => x.entity === 'customer').map((x) => x.id);
           const leadIds = (matches || []).filter((x) => x.entity === 'lead').map((x) => x.id);

@@ -74,6 +74,7 @@ await refreshCache();
 await updateClockButton();
 openPage('dash');
 try { if (typeof agentBarInit === 'function') agentBarInit(); } catch (e) { }
+try { if (typeof waDeepLink === 'function') waDeepLink(); } catch (e) { } // קישור ישיר לשיחת וואטסאפ מהמייל
 // התראות ופעמון ההודעות נדחים — כל אחד יורה שאילתה משלו, ואם הם רצים יחד עם
 // טעינת המטמון והדשבורד הם מעמיסים על רגע הכניסה. דחייה קצרה נותנת לדשבורד
 // להיטען קודם, ומורידה את "סופת השאילתות" הראשונית מול המסד.
