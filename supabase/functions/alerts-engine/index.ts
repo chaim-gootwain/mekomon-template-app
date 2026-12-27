@@ -12,7 +12,9 @@
 //         (Scheduled Function / pg_cron+pg_net; אין בה חשיפת נתונים).
 // ערוצים: inapp פעיל; email פעיל דרך send-email (Gmail) — דורש מתג
 //         alerts_email_enabled + נמען settings.alerts_email_to;
-//         whatsapp = stub (TODO: pending provider/secret).
+//         whatsapp פעיל דרך WhatsApp Cloud API של Meta — דורש מתג
+//         alerts_whatsapp_enabled + נמען settings.alerts_whatsapp_to
+//         + הסודות WHATSAPP_TOKEN ו-WHATSAPP_PHONE_NUMBER_ID.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -242,13 +244,88 @@ async function sendEmailAlert(settings, alert) {
     error: out?.detail || out?.error || 'http ' + res.status
   };
 }
-// whatsapp: stub — לא שולח כלום עד שיוחלט על ספק (לא רלוונטי לשלב זה).
-// TODO: pending provider/secret — כשיוחלט על ספק וואטסאפ:
-//   אותו מבנה כמו המייל. אין קשר ל-call-dial (Voicenter) — לא נוגעים בה.
-async function sendWhatsappStub() {
+// whatsapp: WhatsApp Cloud API של Meta. הודעה יזומה חייבת תבנית מאושרת ב-Meta,
+// ולכן נשלחת הודעת תבנית עם משתנה גוף אחד ({{1}}) שמכיל את ההתראה.
+// סודות לכל מופע (Supabase → Edge Functions → Secrets), לא בקוד:
+//   WHATSAPP_TOKEN            — טוקן קבוע של משתמש מערכת ב-Meta
+//   WHATSAPP_PHONE_NUMBER_ID  — מזהה המספר השולח
+// אופציונלי: WHATSAPP_TEMPLATE (ברירת מחדל mekomon_alert),
+//            WHATSAPP_TEMPLATE_LANG (he), WHATSAPP_API_VERSION (v23.0).
+// נמען: settings.alerts_whatsapp_to (ריק → לא שולחים).
+// אין קשר ל-call-dial (Voicenter) — לא נוגעים בה.
+function normalizeWaPhone(raw) {
+  let p = String(raw || '').replace(/[^\d+]/g, '');
+  if (p.startsWith('+')) p = p.slice(1);
+  else if (p.startsWith('00')) p = p.slice(2);
+  else if (p.startsWith('0')) p = '972' + p.slice(1); // 05X → 9725X
+  return /^\d{10,15}$/.test(p) ? p : '';
+}
+// Meta לא מקבלים בפרמטר של תבנית שורות חדשות, טאבים או יותר מ-4 רווחים רצופים
+function waParam(s) {
+  return String(s || '').replace(/[\r\n\t]+/g, ' ').replace(/ {4,}/g, '   ').trim().slice(0, 1000);
+}
+async function sendWhatsappAlert(settings, alert) {
+  const token = Deno.env.get('WHATSAPP_TOKEN') || '';
+  const phoneId = Deno.env.get('WHATSAPP_PHONE_NUMBER_ID') || '';
+  if (!token || !phoneId) {
+    return {
+      ok: false,
+      error: 'channel not configured (WHATSAPP_TOKEN / WHATSAPP_PHONE_NUMBER_ID)'
+    };
+  }
+  const to = normalizeWaPhone(settings.alerts_whatsapp_to);
+  if (!to) {
+    return {
+      ok: false,
+      error: 'no recipient (settings.alerts_whatsapp_to)'
+    };
+  }
+  const tpl = Deno.env.get('WHATSAPP_TEMPLATE') || 'mekomon_alert';
+  const lang = Deno.env.get('WHATSAPP_TEMPLATE_LANG') || 'he';
+  const ver = Deno.env.get('WHATSAPP_API_VERSION') || 'v23.0';
+  const parts = [
+    alert?.title,
+    alert?.body
+  ].filter(Boolean).filter((v, i, a)=>a.indexOf(v) === i);
+  const text = waParam(parts.join(' — ')) || 'התראת מערכת';
+  const res = await fetch(`https://graph.facebook.com/${ver}/${encodeURIComponent(phoneId)}/messages`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer ' + token
+    },
+    body: JSON.stringify({
+      messaging_product: 'whatsapp',
+      to,
+      type: 'template',
+      template: {
+        name: tpl,
+        language: {
+          code: lang
+        },
+        components: [
+          {
+            type: 'body',
+            parameters: [
+              {
+                type: 'text',
+                text
+              }
+            ]
+          }
+        ]
+      }
+    })
+  });
+  const out = await res.json().catch(()=>({}));
+  const msgId = out?.messages?.[0]?.id;
+  if (res.ok && msgId) return {
+    ok: true,
+    provider_msg_id: msgId
+  };
   return {
     ok: false,
-    error: 'channel not configured'
+    error: out?.error?.message ? 'meta: ' + out.error.message : 'http ' + res.status
   };
 }
 // שלב ג: משלוח — עובר על רשומות queued ומסמן sent/failed
@@ -272,9 +349,9 @@ async function stepDeliver(svc, settings) {
         error: 'channel disabled'
       };
     } else if (d.channel === 'whatsapp') {
-      res = settings.alerts_whatsapp_enabled === '1' ? await sendWhatsappStub() : {
+      res = settings.alerts_whatsapp_enabled === '1' ? await sendWhatsappAlert(settings, d.alerts) : {
         ok: false,
-        error: 'channel not configured'
+        error: 'channel disabled'
       };
     } else {
       res = {
@@ -285,7 +362,10 @@ async function stepDeliver(svc, settings) {
     const patch = res.ok ? {
       status: 'sent',
       sent_at: new Date().toISOString(),
-      error: null
+      error: null,
+      ...res.provider_msg_id ? {
+        provider_msg_id: res.provider_msg_id
+      } : {}
     } : {
       status: 'failed',
       error: res.error || 'send failed'
@@ -343,7 +423,8 @@ async function stepDeliver(svc, settings) {
       'alerts_enabled',
       'alerts_email_enabled',
       'alerts_whatsapp_enabled',
-      'alerts_email_to'
+      'alerts_email_to',
+      'alerts_whatsapp_to'
     ]);
     const settings = {};
     (sRows || []).forEach((r)=>settings[r.key] = r.value);

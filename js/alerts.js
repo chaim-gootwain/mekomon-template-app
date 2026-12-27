@@ -196,10 +196,14 @@ function alertsSettingsCard() {
 </span>
 <label style="display:flex;gap:8px;align-items:center;cursor:pointer">
 <input type="checkbox" id="setAlertsWa" ${String(s.alerts_whatsapp_enabled || '0') === '1' ? 'checked' : ''} onchange="alertsToggleChannel('whatsapp',this.checked)" style="width:18px;height:18px">
-ערוץ וואטסאפ <span class="pill">בהכנה — אין ספק מוגדר</span>
+ערוץ וואטסאפ
 </label>
+<span class="field" style="margin:0;display:flex;gap:6px;align-items:center">נמען:
+<input id="setAlertsWaTo" type="tel" value="${esc(s.alerts_whatsapp_to || '')}" dir="ltr" placeholder="05X-XXXXXXX" style="width:140px">
+<button class="btn btn-sm" onclick="alertsSaveWaTo()">שמירה</button>
+</span>
 </div>
-<p class="muted" style="font-size:.78rem;margin-top:4px">ערוץ המייל שולח דרך send-email (Gmail) — דורש מתג דלוק + נמען. וואטסאפ לא שולח דבר עד שיוגדר ספק — גם כשהמתג דלוק.</p>
+<p class="muted" style="font-size:.78rem;margin-top:4px">ערוץ המייל שולח דרך send-email (Gmail) — דורש מתג דלוק + נמען. וואטסאפ שולח דרך WhatsApp Cloud API של Meta — דורש מתג דלוק, נמען, תבנית מאושרת ב-Meta והסודות WHATSAPP_TOKEN ו-WHATSAPP_PHONE_NUMBER_ID ב-Supabase.</p>
 <div id="alertsRulesBox" style="margin-top:10px"><div class="empty">טוען כללים...</div></div>
 <div style="display:flex;gap:8px;margin-top:10px">
 <button class="btn btn-sm btn-ghost" onclick="alertsRunNow()">▶ הרץ סריקה עכשיו</button>
@@ -252,7 +256,7 @@ async function alertsToggleChannel(chan, on) {
   await run(db.from('settings').upsert({ key, value: on ? '1' : '0' }));
   cache.settings[key] = on ? '1' : '0';
   if (chan === 'email') toast(on ? 'ערוץ המייל הופעל — ודא שהוגדר נמען' : 'ערוץ המייל כובה');
-  else toast('נשמר. שים לב: וואטסאפ לא ישלח דבר עד שיוגדר ספק.');
+  else toast(on ? 'ערוץ הוואטסאפ הופעל — ודא שהוגדר נמען' : 'ערוץ הוואטסאפ כובה');
 }
 
 async function alertsSaveEmailTo() {
@@ -261,6 +265,15 @@ async function alertsSaveEmailTo() {
   await run(db.from('settings').upsert({ key: 'alerts_email_to', value: v }));
   cache.settings.alerts_email_to = v;
   toast(v ? 'נמען ההתראות נשמר' : 'הנמען נמחק — ערוץ המייל לא ישלח');
+}
+
+async function alertsSaveWaTo() {
+  const raw = String(document.getElementById('setAlertsWaTo')?.value || '').trim();
+  const digits = raw.replace(/[^\d+]/g, '');
+  if (raw && !/^(\+|00)?\d{9,15}$/.test(digits)) { toast('מספר טלפון לא תקין', true); return; }
+  await run(db.from('settings').upsert({ key: 'alerts_whatsapp_to', value: raw }));
+  cache.settings.alerts_whatsapp_to = raw;
+  toast(raw ? 'נמען הוואטסאפ נשמר' : 'הנמען נמחק — ערוץ הוואטסאפ לא ישלח');
 }
 
 async function alertsRuleSave(id) {
