@@ -24,6 +24,20 @@ var CONV_MAX_PER_RUN = 60;
 
 function convProps_() { return PropertiesService.getScriptProperties(); }
 
+// קבצים מצורפים (כולל תמונות בגוף המייל): עד 6 קבצים, עד 8MB לקובץ — נשלחים כ-base64
+function convAttachments_(m) {
+  var out = [];
+  try {
+    var atts = m.getAttachments({ includeInlineImages: true, includeAttachments: true });
+    for (var k = 0; k < atts.length && out.length < 6; k++) {
+      var a = atts[k];
+      if (a.getSize() > 8 * 1024 * 1024) { out.push({ name: a.getName(), mime: a.getContentType(), size: a.getSize(), too_big: true }); continue; }
+      out.push({ name: a.getName(), mime: a.getContentType(), b64: Utilities.base64Encode(a.getBytes()) });
+    }
+  } catch (e) { Logger.log('attachments ' + e); }
+  return out;
+}
+
 function convEmailIngest() {
   var p = convProps_();
   var url = p.getProperty('CONV_INGEST_URL'), token = p.getProperty('CONV_TOKEN');
@@ -49,19 +63,32 @@ function convEmailIngest() {
         to: [m.getTo(), m.getCc()].filter(String).join(','),
         subject: m.getSubject(),
         date: m.getDate().toISOString(),
-        text: (m.getPlainBody() || '').slice(0, 12000)
+        text: (m.getPlainBody() || '').slice(0, 12000),
+        attachments: convAttachments_(m)
       });
     }
   }
-  if (out.length) {
+  // שליחה במנות של עד ~9MB (קבצים מצורפים מגדילים את הבקשה). מנה שנכשלה — עוצרים בלי לקדם
+  // את CONV_LAST_TS, וההרצה הבאה תשלח שוב (המערכת מתעלמת ממייל שכבר נקלט).
+  var batch = [], size = 0;
+  var flush = function () {
+    if (!batch.length) return true;
     var res = UrlFetchApp.fetch(url, {
       method: 'post', contentType: 'application/json', muteHttpExceptions: true,
       headers: { 'x-ingest-token': token },
-      payload: JSON.stringify({ mailbox: mailbox, messages: out })
+      payload: JSON.stringify({ mailbox: mailbox, messages: batch })
     });
-    if (res.getResponseCode() !== 200) { Logger.log('ingest ' + res.getResponseCode() + ' ' + res.getContentText().slice(0, 300)); return; }
+    if (res.getResponseCode() !== 200) { Logger.log('ingest ' + res.getResponseCode() + ' ' + res.getContentText().slice(0, 300)); return false; }
     Logger.log(res.getContentText().slice(0, 300));
+    batch = []; size = 0;
+    return true;
+  };
+  for (var q = 0; q < out.length; q++) {
+    var sz = JSON.stringify(out[q]).length;
+    if (batch.length && size + sz > 9 * 1024 * 1024) { if (!flush()) return; }
+    batch.push(out[q]); size += sz;
   }
+  if (!flush()) return;
   p.setProperty('CONV_LAST_TS', String(maxTs));
 }
 
