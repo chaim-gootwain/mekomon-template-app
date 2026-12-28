@@ -114,6 +114,14 @@ if (typeof Deno !== 'undefined' && Deno.serve) Deno.serve(async (req) => {
         return r.ok ? o : { error: o?.error?.message || ('http ' + r.status) };
       };
       const phone = await g(`${encodeURIComponent(phoneId)}?fields=display_phone_number,status,platform_type,code_verification_status,name_status`);
+      // אילו הרשאות יש לטוקן ועל אילו חשבונות (מזהים בלבד, בלי הטוקן עצמו)
+      const dbg = await g(`debug_token?input_token=${encodeURIComponent(token)}`);
+      const d = dbg?.data || {};
+      const token_info = dbg?.error ? { error: dbg.error } : {
+        app_id: d.app_id || null, type: d.type || null, is_valid: d.is_valid ?? null,
+        expires_at: d.expires_at ?? null, scopes: d.scopes || [],
+        granular_scopes: (d.granular_scopes || []).map((x) => ({ scope: x.scope, target_ids: x.target_ids || [] })),
+      };
       let subscribed = await g(`${waba}/subscribed_apps`);
       let subscribe_result = null;
       if (body?.subscribe === true) {
@@ -121,7 +129,7 @@ if (typeof Deno !== 'undefined' && Deno.serve) Deno.serve(async (req) => {
         subscribed = await g(`${waba}/subscribed_apps`);
       }
       const apps = Array.isArray(subscribed?.data) ? subscribed.data.map((a) => a?.whatsapp_business_api_data?.name || a?.whatsapp_business_api_data?.id || a?.id || '?') : null;
-      return json({ ok: true, phone, apps, subscribed_error: subscribed?.error || null, subscribe_result });
+      return json({ ok: true, phone, token_info, apps, subscribed_error: subscribed?.error || null, subscribe_result });
     }
 
     const kind = String(body?.kind || '');
