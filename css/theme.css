@@ -269,3 +269,30 @@ html[data-theme="dark"] .di-card { background: rgba(22,27,46,.88); border-color:
 .di-ico { flex: 0 0 auto; font-size: 1.15rem; line-height: 1.5; }
 .di-actions { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 16px; }
 @media (prefers-reduced-motion: reduce) { .di-overlay, .di-card { animation: none; } }
+
+/* ---------- מוחשך: חלונות ופאנלים עם רקע לבן שנכתב בקוד (חלונות קופצים, כרטיס לקוח, צ'אטים) ---------- */
+html[data-theme="dark"] :is(.emu-oops, .ai-cell, .cc-menu, .cc-tbtn, .cc-ab-hd, .cc-ab-edbtn, .cc-ab-invbtn, .cc-ab-cnt, .cc-ab-more, .cc-ab-gz,
+  .cc-adsbox, .cc-tcnt, .ctag-box, .ctag-pick, .ic-bot, .ic-card, .inv-box, .inv-panel, .tc-side, .tc-main, .tc-other, .tc-sys,
+  .wa-thread, .wa-pick, .wa-tabs button, .wa-msg.wa-in, .ps-thumb, .tagrow, .who, .ai-transcript pre, .bar button.sec) {
+  background: var(--th-pan-solid) !important; color: var(--th-ink) !important; border-color: var(--th-bd) !important;
+}
+html[data-theme="dark"] .emu-oops { box-shadow: 0 24px 70px rgba(0,0,0,.55), 0 0 0 1px var(--th-bd); }
+html[data-theme="dark"] .emu-oops :is(p, b, li, span:not(.pill):not(.badge)) { color: inherit; }
+html[data-theme="dark"] .emu-oops .muted, html[data-theme="dark"] .emu-oops .muted * { color: var(--th-mut) !important; }
+html[data-theme="dark"] .emu-oops li { border-color: var(--th-ln) !important; }
+html[data-theme="dark"] .wa-pick.on, html[data-theme="dark"] .wa-tabs button.active { background: var(--th-on) !important; }
+
+/* מוחשך: טקסט כהה שנכתב בקוד, שלא ייעלם על רקע כהה */
+html[data-theme="dark"] :is([style*="color:#1c2438"], [style*="color:#111"], [style*="color:#222"], [style*="color:#333"], [style*="color:#000"],
+  [style*="color:#1e2340"], [style*="color:#20306a"]) { color: var(--th-ink) !important; }
+html[data-theme="dark"] :is([style*="color:#555"], [style*="color:#666"], [style*="color:#64748b"], [style*="color:#6b7280"], [style*="color:#475569"],
+  [style*="color:#7a8194"], [style*="color:#8890a6"]) { color: var(--th-mut) !important; }
+html[data-theme="dark"] [style*="solid #eee"], html[data-theme="dark"] [style*="solid #e5e7eb"] { border-color: var(--th-ln) !important; }
+
+/* מוחשך: פסים וכרטיסי התראה בצבע בהיר — הצבע נשאר, הטקסט כהה וקריא */
+html[data-theme="dark"] :is(.warn, .wa-banner, .att-banner, .inv-banner, .ic-warn, .ai-neg, .ai-neu, .ai-pos,
+  .ic-src.new, .ic-src.exist, .wa-msg.wa-out, .att-b-go) { color: #1C2438 !important; }
+html[data-theme="dark"] :is(.warn, .wa-banner, .att-banner, .inv-banner, .ic-warn, .ai-neg, .ai-neu, .ai-pos, .wa-msg.wa-out) .muted { color: #4A5368 !important; }
+html[data-theme="dark"] .ic-bot.err { color: #FF9A9A !important; border-color: rgba(255,120,120,.4) !important; }
+html[data-theme="dark"] .ic-bot.ok { border-color: rgba(110,231,183,.4) !important; }
+html[data-theme="dark"] .cc-tbtn.cc-danger { color: #FF9A9A !important; }
