@@ -99,6 +99,31 @@ if (typeof Deno !== 'undefined' && Deno.serve) Deno.serve(async (req) => {
 
     // ----- קלט -----
     const body = await req.json().catch(() => ({}));
+
+    // ----- בדיקת חיבור (מנהל בלבד): האם חשבון הוואטסאפ העסקי מחובר לאפליקציה -----
+    // waba_check: מחזיר את מצב המספר ואת האפליקציות המחוברות; subscribe=true מחבר את האפליקציה
+    // (בלי זה Meta לא שולחים הודעות נכנסות ל-webhook). לא שולח שום הודעה.
+    if (body?.action === 'waba_check') {
+      if (!isAdmin) return json({ ok: false, error: 'אין הרשאה' }, 403);
+      const waba = String(body?.waba_id || '').replace(/\D/g, '');
+      if (!waba) return json({ ok: false, error: 'חסר waba_id' }, 400);
+      const ver = Deno.env.get('WHATSAPP_API_VERSION') || 'v23.0';
+      const g = async (path, method = 'GET') => {
+        const r = await fetch(`https://graph.facebook.com/${ver}/${path}`, { method, headers: { Authorization: 'Bearer ' + token } });
+        const o = await r.json().catch(() => ({}));
+        return r.ok ? o : { error: o?.error?.message || ('http ' + r.status) };
+      };
+      const phone = await g(`${encodeURIComponent(phoneId)}?fields=display_phone_number,status,platform_type,code_verification_status,name_status`);
+      let subscribed = await g(`${waba}/subscribed_apps`);
+      let subscribe_result = null;
+      if (body?.subscribe === true) {
+        subscribe_result = await g(`${waba}/subscribed_apps`, 'POST');
+        subscribed = await g(`${waba}/subscribed_apps`);
+      }
+      const apps = Array.isArray(subscribed?.data) ? subscribed.data.map((a) => a?.whatsapp_business_api_data?.name || a?.whatsapp_business_api_data?.id || a?.id || '?') : null;
+      return json({ ok: true, phone, apps, subscribed_error: subscribed?.error || null, subscribe_result });
+    }
+
     const kind = String(body?.kind || '');
     if (!KINDS.includes(kind)) return json({ ok: false, error: 'סוג הודעה לא מוכר' }, 400);
     const customerId = Number(body?.customer_id) || 0;
