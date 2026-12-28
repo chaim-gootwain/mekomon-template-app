@@ -31,7 +31,7 @@ function convAttachments_(m) {
     var atts = m.getAttachments({ includeInlineImages: true, includeAttachments: true });
     for (var k = 0; k < atts.length && out.length < 6; k++) {
       var a = atts[k];
-      if (a.getSize() > 8 * 1024 * 1024) continue;
+      if (a.getSize() > 8 * 1024 * 1024) { out.push({ name: a.getName(), mime: a.getContentType(), size: a.getSize(), too_big: true }); continue; }
       out.push({ name: a.getName(), mime: a.getContentType(), b64: Utilities.base64Encode(a.getBytes()) });
     }
   } catch (e) { Logger.log('attachments ' + e); }

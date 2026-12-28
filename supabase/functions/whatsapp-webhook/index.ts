@@ -49,15 +49,21 @@ async function saveMedia(svc, msgId, med) {
   const ver = Deno.env.get('WHATSAPP_API_VERSION') || 'v23.0';
   const meta = await fetch(`https://graph.facebook.com/${ver}/${encodeURIComponent(med.id)}`, { headers: { Authorization: 'Bearer ' + token } }).then((r) => r.ok ? r.json() : null).catch(() => null);
   if (!meta?.url) return null;
-  if (Number(meta.file_size) > 20 * 1024 * 1024) return null; // מעל 20MB — לא שומרים
-  const res = await fetch(meta.url, { headers: { Authorization: 'Bearer ' + token } }).catch(() => null);
-  if (!res || !res.ok) return null;
-  const buf = new Uint8Array(await res.arrayBuffer());
+  // הוואטסאפ העסקי קיים רק במערכת — אין מקום אחר לפתוח בו את הקובץ, ולכן שומרים כמעט הכל.
+  // התקרה: 50MB (מגבלת ההעלאה ב-Supabase). מעליה — מסמנים בשיחה שהלקוח שלח קובץ שלא נשמר.
   const mime = med.mime || meta.mime_type || 'application/octet-stream';
+  if (Number(meta.file_size) > 50 * 1024 * 1024) return [{ path: null, name: med.name || 'קובץ', mime, size: Number(meta.file_size), too_big: true, src: 'wa' }];
+  const res = await fetch(meta.url, { headers: { Authorization: 'Bearer ' + token } }).catch(() => null);
+  if (!res || !res.ok || !res.body) return null;
   const ext = (med.name.match(/\.([A-Za-z0-9]{1,6})$/) || [])[1] || EXT[mime.split(';')[0]] || 'bin';
   const path = `conv/wa/${String(msgId).replace(/[^A-Za-z0-9_.-]/g, '_')}.${ext}`;
-  const { error } = await svc.storage.from('ad-files').upload(path, buf, { contentType: mime, upsert: true });
-  if (error) { console.error('whatsapp-webhook media upload', error); return null; }
+  // העברה בזרימה (בלי לטעון את כל הקובץ לזיכרון) ישר ל-Storage
+  const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+  const up = await fetch(`${Deno.env.get('SUPABASE_URL')}/storage/v1/object/ad-files/${path}`, {
+    method: 'POST', body: res.body, duplex: 'half',
+    headers: { Authorization: 'Bearer ' + key, apikey: key, 'Content-Type': mime, 'x-upsert': 'true' },
+  } as RequestInit).catch((e) => { console.error('whatsapp-webhook media upload', e); return null; });
+  if (!up || !up.ok) { console.error('whatsapp-webhook media upload', up && up.status, up && await up.text().catch(() => '')); return [{ path: null, name: med.name || 'קובץ', mime, size: Number(meta.file_size) || null, too_big: true, src: 'wa' }]; }
   return [{ path, name: med.name || ('קובץ.' + ext), mime }];
 }
 

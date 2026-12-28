@@ -121,10 +121,11 @@ if (typeof Deno !== 'undefined' && Deno.serve) Deno.serve(async (req) => {
       const atts = [];
       for (const [i, a] of (Array.isArray(m.attachments) ? m.attachments.slice(0, 6) : []).entries()) {
         try {
-          if (!a?.b64) continue;
+          const name = String(a?.name || ('קובץ-' + (i + 1))).slice(0, 120);
+          // קובץ שהסקריפט לא שלח בגלל הגודל — נרשם בשיחה כ"גדול מדי"
+          if (a?.too_big || !a?.b64) { if (a?.too_big) atts.push({ path: null, name, mime: String(a.mime || ''), size: Number(a.size) || null, too_big: true, src: 'email' }); continue; }
           const bin = Uint8Array.from(atob(String(a.b64)), (c) => c.charCodeAt(0));
-          if (bin.length > 15 * 1024 * 1024) continue;
-          const name = String(a.name || ('קובץ-' + (i + 1))).slice(0, 120);
+          if (bin.length > 15 * 1024 * 1024) { atts.push({ path: null, name, mime: String(a.mime || ''), size: bin.length, too_big: true, src: 'email' }); continue; }
           const safe = name.replace(/[^A-Za-z0-9_.-]/g, '_').slice(-60) || ('file' + i);
           const path = `conv/email/${id.replace(/[^A-Za-z0-9_.-]/g, '_')}/${i}-${safe}`;
           const { error: upErr } = await svc.storage.from('ad-files').upload(path, bin, { contentType: String(a.mime || 'application/octet-stream'), upsert: true });

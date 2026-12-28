@@ -144,7 +144,7 @@ function _waRender(kind) {
     const tag = ch === 'email' ? `<div class="wa-tpl wa-tpl-mail">${showCh ? 'מייל · ' : ''}${esc(m.subject || '')}</div>`
       : (out && m.kind && m.kind !== 'text' && WA_KINDS[m.kind]) ? `<div class="wa-tpl">${showCh ? 'וואטסאפ · ' : ''}תבנית: ${esc(WA_KINDS[m.kind].label)}</div>`
         : showCh ? '<div class="wa-tpl">וואטסאפ</div>' : '';
-    return `${sep}<div class="wa-msg ${out ? 'wa-out' : 'wa-in'}${ch === 'email' ? ' wa-email' : ''}">${tag}<div class="wa-txt">${esc(m.content || '')}</div>${_waAttsHtml(m.attachment_url)}
+    return `${sep}<div class="wa-msg ${out ? 'wa-out' : 'wa-in'}${ch === 'email' ? ' wa-email' : ''}">${tag}<div class="wa-txt">${_waLinkify(m.content || '')}</div>${_waAttsHtml(m.attachment_url)}
       <div class="wa-meta">${esc(_waWhen(m.sent_at))}${out ? ' · ' + esc(_waStatus(m.status)) : ''}${m.error ? ' · ' + esc(m.error) : ''}</div></div>`;
   }).join('') : '<p class="muted" style="font-size:.85rem;text-align:center">עוד אין הודעות עם הכרטיס הזה. ההודעה הראשונה פותחת את השיחה.</p>';
   let composer;
@@ -576,12 +576,17 @@ async function waEmailToggle(on) {
    attachment_url = JSON [{path,name,mime}]. תמונה מוצגת כתמונה קטנה, כל השאר כקישור. */
 function _waAttsList(v) {
   if (!v) return [];
-  try { const a = JSON.parse(v); return Array.isArray(a) ? a.filter(x => x && x.path) : []; } catch (e) { return []; }
+  try { const a = JSON.parse(v); return Array.isArray(a) ? a.filter(x => x && (x.path || x.too_big)) : []; } catch (e) { return []; }
 }
 function _waAttsHtml(v) {
   const list = _waAttsList(v);
   if (!list.length) return '';
   return '<div class="wa-atts" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">' + list.map(a => {
+    if (a.too_big || !a.path) {
+      const mb = a.size ? ' (' + Math.round(a.size / 1048576) + 'MB)' : '';
+      const how = a.src === 'email' ? 'הקובץ נמצא במייל עצמו בתיבת העיתון' : 'בקש מהלקוח לשלוח אותו כקישור (דרייב / WeTransfer) או במייל';
+      return `<span class="muted" style="font-size:.8rem;border:1px dashed var(--line);border-radius:8px;padding:4px 8px">📎 ${esc(a.name || 'קובץ')}${mb} — לא נשמר (גדול מדי). ${how}</span>`;
+    }
     const img = /^image\//.test(a.mime || '');
     return img
       ? `<a href="#" onclick="event.preventDefault();_waAttOpen('${esc(a.path)}')" title="${esc(a.name || '')}"><img data-wa-att="${esc(a.path)}" alt="${esc(a.name || 'תמונה')}" style="max-width:220px;max-height:180px;border-radius:8px;border:1px solid var(--line);background:#fff;min-width:60px;min-height:40px"></a>`
@@ -603,4 +608,8 @@ async function _waAttsThumbs() {
     const u = await _waAttUrl(el.getAttribute('data-wa-att'));
     if (u) el.src = u; else el.replaceWith(document.createTextNode('[התמונה לא נמצאה]'));
   }
+}
+/* קישורים בהודעה (דרייב, WeTransfer, Dropbox...) — לחיצים, נפתחים בלשונית חדשה */
+function _waLinkify(t) {
+  return esc(t).replace(/(https?:\/\/[^\s<>"']+[^\s<>"'.,;:!?)\]])/g, u => `<a href="${u}" target="_blank" rel="noopener noreferrer" style="word-break:break-all">${u}</a>`);
 }
