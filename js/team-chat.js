@@ -457,7 +457,7 @@ function fxBubbleInit() {
 function _fxLoadH2C() {
   if (window.html2canvas) return Promise.resolve();
   return new Promise((res, rej) => {
-    const sc = document.createElement('script'); sc.src = 'js/vendor/html2canvas.min.js';
+    const sc = document.createElement('script'); sc.src = 'js/vendor/html2canvas.min.js?v=pro158'; // ?v — הדפדפן שומר vendor יום+ במטמון
     sc.onload = res; sc.onerror = () => rej(new Error('html2canvas'));
     document.head.appendChild(sc);
   });
