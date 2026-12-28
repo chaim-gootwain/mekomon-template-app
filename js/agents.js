@@ -45,6 +45,7 @@ const AGENT_FIELDS = () => [
 options: cache.profiles.filter(p => ['admin', 'sales'].includes(p.role)).map(p => ({ v: p.id, t: p.full_name })) },
 { name: 'phone', label: 'טלפון', dir: 'ltr' },
 { name: 'voicenter_ext', label: 'שלוחה (Voicenter)', dir: 'ltr' },
+{ name: 'technoline_ext', label: 'שלוחה (טכנוליין)', dir: 'ltr' },
 { name: 'email', label: 'אימייל', dir: 'ltr' },
 { name: 'payment_details', label: 'פרטי תשלום (לסוכן חיצוני)' },
 { name: 'monthly_target', label: 'יעד מכירות חודשי (₪)', type: 'number' },
