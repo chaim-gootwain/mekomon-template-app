@@ -642,9 +642,27 @@ async function openLeadCard(id) {
       <button class="btn btn-sm btn-ghost" style="margin-right:auto"
         onclick="document.getElementById('viewBack').classList.remove('open')">סגירה</button>
     </div>
+    <div id="leadAdImg_${id}"></div>
     <hr style="border:none;border-top:1px solid var(--line);margin:18px 0 12px">
     <b>מסע הלקוח — ציר זמן</b><div style="margin-top:10px">${timelineHtml(notes)}</div>`;
   document.getElementById('viewBack').classList.add('open');
+  leadAdImageLoad(id);
+}
+
+/* צילום המודעה מהעיתון — לליד שנוצר מסריקת PDF ("מפרסמים פוטנציאליים").
+   הצילום מועתק בהעברה ל-ad-files/leads/<id>.jpg; אין קובץ — לא מוצג כלום. */
+async function leadAdImageLoad(id) {
+  const box = document.getElementById('leadAdImg_' + id);
+  if (!box) return;
+  try {
+    const { data, error } = await db.storage.from('ad-files').createSignedUrl('leads/' + id + '.jpg', 3600);
+    if (error || !data || !data.signedUrl) return;
+    const el = document.getElementById('leadAdImg_' + id); if (!el) return;
+    el.innerHTML = `<hr style="border:none;border-top:1px solid var(--line);margin:18px 0 12px">
+      <b>📰 המודעה מהעיתון</b>
+      <div style="margin-top:8px"><a href="${esc(data.signedUrl)}" target="_blank" rel="noopener">
+        <img src="${esc(data.signedUrl)}" alt="המודעה מהעיתון" style="max-width:100%;max-height:320px;border:1px solid var(--line);border-radius:10px;background:#fff" onerror="this.closest('div').parentElement.innerHTML=''"></a></div>`;
+  } catch (e) { /* בלי צילום */ }
 }
 
 function leadAddNote(id) {
