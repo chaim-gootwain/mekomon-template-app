@@ -26,6 +26,7 @@ printf '{"sha256":"%s","bytes":%s}' "$HASH" "$BYTES" > bundle.hash.json
 V="${COMMIT_REF:-${CF_PAGES_COMMIT_SHA:-$(date +%s)}}"; V="${V:0:12}"
 sed -i "s#app.bundle.js?v=[A-Za-z0-9]*#app.bundle.js?v=$V#" index.html
 sed -i "s#css/style.css?v=[A-Za-z0-9]*#css/style.css?v=$V#" index.html
+sed -i "s#css/theme.css?v=[A-Za-z0-9]*#css/theme.css?v=$V#" index.html
 echo "✓ built app.bundle.js  (version $V)"
 
 # ---------- Cloudflare Pages ----------
