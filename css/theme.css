@@ -296,3 +296,58 @@ html[data-theme="dark"] :is(.warn, .wa-banner, .att-banner, .inv-banner, .ic-war
 html[data-theme="dark"] .ic-bot.err { color: #FF9A9A !important; border-color: rgba(255,120,120,.4) !important; }
 html[data-theme="dark"] .ic-bot.ok { border-color: rgba(110,231,183,.4) !important; }
 html[data-theme="dark"] .cc-tbtn.cc-danger { color: #FF9A9A !important; }
+
+/* ---------- מוחשך: מעבר כללי על כל הרקעים הבהירים שנכתבו בקוד ---------- */
+/* פעמון, התראות וחיפוש */
+html[data-theme="dark"] :is(.notif-drop, .notif-head, .search-results) {
+  background: var(--th-pan-solid) !important; border-color: var(--th-bd) !important; color: var(--th-ink);
+}
+html[data-theme="dark"] .notif-drop { box-shadow: 0 20px 60px rgba(0,0,0,.55), 0 0 0 1px var(--th-bd); }
+html[data-theme="dark"] .notif-head { color: var(--th-ink) !important; }
+html[data-theme="dark"] .notif-item { border-color: var(--th-ln) !important; }
+html[data-theme="dark"] :is(.notif-text, .notif-row) { color: var(--th-ink) !important; }
+html[data-theme="dark"] .notif-row:hover .notif-text { color: color-mix(in srgb, var(--brand) 45%, #ffffff) !important; }
+html[data-theme="dark"] .notif-sub { color: var(--th-mut) !important; }
+html[data-theme="dark"] .search-results .sr-item { border-color: var(--th-ln); }
+html[data-theme="dark"] :is(.search-results .sr-item:hover, table.data tbody tr:hover td) { background: var(--th-hov) !important; }
+
+/* פס הנתונים של הסוכן והודעות קופצות: בסיס כהה במקום הצבע המובהר */
+html[data-theme="dark"] #agentBar { background: linear-gradient(100deg, color-mix(in srgb, var(--brand) 40%, #0A0D18), color-mix(in srgb, var(--brand) 65%, #0A0D18)) !important; }
+html[data-theme="dark"] .btn:hover { filter: brightness(1.12); }
+
+/* כרטיס לקוח, תגיות, צ'אט צוות, וואטסאפ — גם במעבר עכבר */
+html[data-theme="dark"] :is(.cc-ab-edbtn:hover, .cc-ab-gz:hover, .cc-ab-hd:hover, .cc-ab-invbtn:hover, .cc-ab-more:hover, .cc-menu .btn:hover,
+  .cc-tbtn:hover, .ctag-pick:hover, .ctag-rm:hover, .wa-pick:hover) { background: var(--th-hov) !important; }
+html[data-theme="dark"] .tabs button.active .cc-tcnt { background: var(--th-on) !important; }
+html[data-theme="dark"] :is(#fxPanel, .tc-img, .ctag, .wa-sep span, .wa-pick:disabled) {
+  background: var(--th-pan-solid) !important; color: var(--th-ink) !important; border-color: var(--th-bd) !important;
+}
+html[data-theme="dark"] #custBulkBar { background: rgba(96,165,250,.12) !important; border-color: rgba(96,165,250,.3) !important; color: var(--th-ink); }
+html[data-theme="dark"] .abc-st.dialed { background: var(--th-ln) !important; color: var(--th-ink) !important; }
+
+/* רקעים בהירים שנכתבו ישירות בתגית (style=) */
+html[data-theme="dark"] :is([style*="background:#fbfdff"], [style*="background:#f8fafc"], [style*="background:#f1f5f9"], [style*="background:#f6f8fc"],
+  [style*="background:#eef2f7"], [style*="background:#fbfcff"], [style*="background:#f4f6fb"], [style*="background:#f8f8f8"], [style*="background:#fafafa"],
+  [style*="background: #f8fafc"], [style*="background: #f1f5f9"]) {
+  background: var(--th-pan) !important; color: var(--th-ink); border-color: var(--th-bd) !important;
+}
+html[data-theme="dark"] :is([style*="background:#fffbeb"], [style*="background:#fff7e6"], [style*="background:#fff8e6"], [style*="background:#fff7ed"]) {
+  background: rgba(251,191,36,.11) !important; color: var(--th-ink); border-color: rgba(251,191,36,.3) !important;
+}
+html[data-theme="dark"] :is([style*="background:#fef2f2"], [style*="background:#fdecec"], [style*="background:#fee2e2"]) {
+  background: rgba(255,120,120,.11) !important; color: var(--th-ink); border-color: rgba(255,120,120,.3) !important;
+}
+html[data-theme="dark"] :is([style*="background:#dcfce7"], [style*="background:#ecfdf5"], [style*="background:#f0fdf4"], [style*="background:#f4fbf6"]) {
+  background: rgba(110,231,183,.11) !important; color: var(--th-ink); border-color: rgba(110,231,183,.3) !important;
+}
+html[data-theme="dark"] :is([style*="background:#f0f9ff"], [style*="background:#eff6ff"]) {
+  background: rgba(96,165,250,.11) !important; color: var(--th-ink); border-color: rgba(96,165,250,.3) !important;
+}
+html[data-theme="dark"] [style*="background:#faf5ff"] { background: rgba(167,139,250,.12) !important; color: var(--th-ink); }
+
+/* צבעי טקסט כהים שנכתבו בתגית — גרסה בהירה של אותו גוון */
+html[data-theme="dark"] :is([style*="color:#b91c1c"], [style*="color:#991b1b"], [style*="color:#dc2626"], [style*="color:#c0392b"]) { color: #FF9A9A !important; }
+html[data-theme="dark"] :is([style*="color:#92400e"], [style*="color:#b45309"], [style*="color:#8a5a00"]) { color: #FCD34D !important; }
+html[data-theme="dark"] :is([style*="color:#166534"], [style*="color:#1a7f37"]) { color: #6EE7B7 !important; }
+html[data-theme="dark"] [style*="color:#0369a1"] { color: #7DD3FC !important; }
+html[data-theme="dark"] :is([style*="color:#9333ea"], [style*="color:#7c3aed"]) { color: #C4B5FD !important; }
