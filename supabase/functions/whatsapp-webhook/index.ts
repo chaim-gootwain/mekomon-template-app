@@ -34,6 +34,33 @@ export function inboundText(m) {
   if (m.type === 'video') return '[סרטון]';
   return '[' + (m.type || 'הודעה') + ']';
 }
+/* קובץ שהלקוח שלח (תמונה/מסמך/הקלטה/סרטון): מורידים מ-Meta ושומרים ב-ad-files/conv/wa/.
+   מחזיר [{path,name,mime}] או null. Meta מוחקים מדיה אחרי זמן קצר — לכן שומרים מיד. */
+export function mediaOf(m) {
+  const t = m?.type;
+  if (!['image', 'document', 'audio', 'video', 'sticker'].includes(t)) return null;
+  const o = m[t] || {};
+  return o.id ? { id: String(o.id), mime: String(o.mime_type || ''), name: String(o.filename || '') } : null;
+}
+const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf', 'audio/ogg': 'ogg', 'audio/mpeg': 'mp3', 'video/mp4': 'mp4' };
+async function saveMedia(svc, msgId, med) {
+  const token = Deno.env.get('WHATSAPP_TOKEN') || '';
+  if (!token || !med) return null;
+  const ver = Deno.env.get('WHATSAPP_API_VERSION') || 'v23.0';
+  const meta = await fetch(`https://graph.facebook.com/${ver}/${encodeURIComponent(med.id)}`, { headers: { Authorization: 'Bearer ' + token } }).then((r) => r.ok ? r.json() : null).catch(() => null);
+  if (!meta?.url) return null;
+  if (Number(meta.file_size) > 20 * 1024 * 1024) return null; // מעל 20MB — לא שומרים
+  const res = await fetch(meta.url, { headers: { Authorization: 'Bearer ' + token } }).catch(() => null);
+  if (!res || !res.ok) return null;
+  const buf = new Uint8Array(await res.arrayBuffer());
+  const mime = med.mime || meta.mime_type || 'application/octet-stream';
+  const ext = (med.name.match(/\.([A-Za-z0-9]{1,6})$/) || [])[1] || EXT[mime.split(';')[0]] || 'bin';
+  const path = `conv/wa/${String(msgId).replace(/[^A-Za-z0-9_.-]/g, '_')}.${ext}`;
+  const { error } = await svc.storage.from('ad-files').upload(path, buf, { contentType: mime, upsert: true });
+  if (error) { console.error('whatsapp-webhook media upload', error); return null; }
+  return [{ path, name: med.name || ('קובץ.' + ext), mime }];
+}
+
 // סדר מצבי מסירה: עדכון שמגיע באיחור לא יחזיר הודעה אחורה (למשל "נשלח" אחרי "נקרא")
 export const STATUS_RANK = { failed: -1, sent: 1, delivered: 2, read: 3 };
 export function statusesBelow(status) {
@@ -163,7 +190,10 @@ if (typeof Deno !== 'undefined' && Deno.serve) Deno.serve(async (req) => {
           const cust = (matches || []).find((x) => x.entity === 'customer');
           const lead = (matches || []).find((x) => x.entity === 'lead');
           const sentAt = m.timestamp ? new Date(Number(m.timestamp) * 1000).toISOString() : new Date().toISOString();
+          let atts = null;
+          try { atts = await saveMedia(svc, m.id, mediaOf(m)); } catch (e) { console.error('whatsapp-webhook media', e); }
           const { error: insErr } = await svc.from('whatsapp_messages').insert({
+            attachment_url: atts ? JSON.stringify(atts) : null,
             customer_id: cust?.id ?? null,
             lead_id: cust ? null : (lead?.id ?? null),
             direction: 'in',
