@@ -632,8 +632,13 @@ function psToLead(id) {
     r.status = 'converted'; r.lead_id = lead.id;
     // מפרסם שהועבר ללידים יוצא מהרשימה מיד — הוא כבר בלידים (חיים, 22.12.2026).
     // אם המחיקה נכשלת הוא נשאר מסומן "הועבר", והמחיקה האוטומטית תסיים אותו.
+    // צילום המודעה עובר לליד (ad-files/leads/<id>.jpg) — בלי זה הסוכנת לא רואה את המודעה בכרטיס הליד
+    let _imgKept = !r.image_path;
+    if (r.image_path) {
+      try { const { error: cpErr } = await db.storage.from(PS_BUCKET).copy(r.image_path, 'leads/' + lead.id + '.jpg'); _imgKept = !cpErr; if (cpErr) console.error('prospect image copy', cpErr); } catch (e) { console.error('prospect image copy', e); }
+    }
     try {
-      if (r.image_path) await db.storage.from(PS_BUCKET).remove([r.image_path]);
+      if (r.image_path && _imgKept) await db.storage.from(PS_BUCKET).remove([r.image_path]);
       const { error: delErr } = await db.from('prospects').delete().eq('id', id);
       if (!delErr) _ps.rows = _ps.rows.filter(x => x.id !== id);
     } catch (e) { console.error('prospect remove after convert', e); }
