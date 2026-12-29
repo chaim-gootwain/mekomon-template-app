@@ -695,3 +695,13 @@ div.wa-row { cursor: default; }
   .wa-side .wa-list { overflow: visible; }
   .wa-msg { max-width: 85%; }
 }
+
+/* שיחות — תיקונים אחרי בדיקה עם נתונים אמיתיים */
+.wa-layout { height: calc(100dvh - 190px); }
+.wa-chat.wa-in-pane .wa-thread { min-height: 180px; }
+.wa-chat.wa-in-pane .wa-bottom { max-height: 48%; overflow-y: auto; gap: 6px; }
+.wa-bottom input[type=checkbox] { width: auto; flex: none; }
+.wa-bottom .field { margin: 0; }
+.wa-bottom .field label { font-size: .8rem; color: #5a6078; }
+.wa-chat.wa-in-pane .wa-compose textarea { min-height: 44px; max-height: 140px; }
+@media (max-width: 999px) { .wa-layout { height: auto; } }
