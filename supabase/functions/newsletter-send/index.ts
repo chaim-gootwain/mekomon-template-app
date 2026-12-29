@@ -130,7 +130,7 @@ function fill(tmpl: string, vars: Record<string, string>) {
   return s.replace(/[ \t]+([,.!?])/g, "$1").replace(/[ \t]{2,}/g, " ");
 }
 
-function renderMail(o: { intro: string; num: string; date: string; viewUrl: string; unsubPage: string; fromName: string }) {
+function renderMail(o: { intro: string; num: string; date: string; viewUrl: string; unsubPage: string; signupUrl: string; fromName: string }) {
   const introHtml = escHtml(o.intro).replace(/\n/g, "<br>");
   const html = `<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
 <body style="margin:0;padding:0;background:#f3f4f8;font-family:Arial,Helvetica,sans-serif;direction:rtl">
@@ -142,12 +142,13 @@ function renderMail(o: { intro: string; num: string; date: string; viewUrl: stri
 <div>${introHtml}</div>
 <div style="text-align:center;margin:26px 0 8px">
 <a href="${escHtml(o.viewUrl)}" style="display:inline-block;background:${COLOR_BRAND};color:#ffffff;text-decoration:none;font-weight:bold;font-size:18px;padding:14px 34px;border-radius:10px">לקריאת הגיליון</a>
-</div></td></tr>
+</div>${o.signupUrl ? `<div style="text-align:center;margin:18px 0 0;font-size:14px;color:#475569">קיבלתם את המייל מחבר?
+<a href="${escHtml(o.signupUrl)}" style="color:${COLOR_BRAND};font-weight:bold">להרשמה לקבלת הגיליון כל שבוע</a></div>` : ""}</td></tr>
 <tr><td style="padding:14px 22px 20px;text-align:center;font-size:12px;color:#94a3b8;border-top:1px solid #eef0f6">
 קיבלתם את המייל כי נרשמתם לקבלת הגיליון של ${escHtml(o.fromName)}.<br>
 <a href="${escHtml(o.unsubPage)}" style="color:#64748b">להסרה מהרשימה</a>
 </td></tr></table></td></tr></table></body></html>`;
-  const text = `${o.intro}\n\nגיליון ${o.num}${o.date ? " · " + o.date : ""}\nלקריאת הגיליון: ${o.viewUrl}\n\n--\nלהסרה מהרשימה: ${o.unsubPage}\n`;
+  const text = `${o.intro}\n\nגיליון ${o.num}${o.date ? " · " + o.date : ""}\nלקריאת הגיליון: ${o.viewUrl}\n${o.signupUrl ? `\nקיבלתם את המייל מחבר? להרשמה לקבלת הגיליון כל שבוע: ${o.signupUrl}\n` : ""}\n--\nלהסרה מהרשימה: ${o.unsubPage}\n`;
   return { html, text };
 }
 
@@ -195,9 +196,10 @@ Deno.serve(async (req) => {
         const { data } = await admin.from("issues").select("id,issue_number,publish_date,pdf_path").eq("id", id).single();
         return data;
       }
-      const { data } = await admin.from("issues").select("id,issue_number,publish_date,pdf_path").not("pdf_path", "is", null)
-        .order("issue_number", { ascending: false }).limit(1);
-      return (data || [])[0] || null;
+      // הגיליון האחרון שיש לו PDF (גיליונות עתידיים פתוחים בלי PDF לא נבחרים)
+      const { data } = await admin.from("issues").select("id,issue_number,publish_date,pdf_path")
+        .order("issue_number", { ascending: false }).limit(200);
+      return (data || []).find((i: { pdf_path: string | null }) => !!i.pdf_path) || null;
     }
 
     const aws = keyId && secret ? new AwsClient({ accessKeyId: keyId, secretAccessKey: secret, region, service: "ses" }) : null;
@@ -228,7 +230,8 @@ Deno.serve(async (req) => {
       const viewUrl = viewOverride || `${fn}?a=view&i=${issue.id}&t=${sub.unsub_token}`;
       const unsubUrl = `${fn}?a=unsub&t=${sub.unsub_token}`;
       const unsubPage = `${base}/portal/unsubscribe.html?t=${sub.unsub_token}`;
-      const { html, text } = renderMail({ intro, num, date, viewUrl, unsubPage, fromName });
+      const signupUrl = /^https:\/\//.test(base) ? `${base}/portal/subscribe.html` : "";
+      const { html, text } = renderMail({ intro, num, date, viewUrl, unsubPage, signupUrl, fromName });
       return buildMime({ fromEmail, fromName, to, replyTo, subject, text, html, unsubUrl, unsubMailto: replyTo || fromEmail });
     }
 

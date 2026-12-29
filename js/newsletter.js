@@ -54,7 +54,10 @@ Pages.newsletter = {
         <code dir="ltr">migrations/2026-12-23_newsletter_subscribers.sql</code> ב-SQL Editor של Supabase.</p></div>`;
       return;
     }
-    _nlIssues = await run(db.from('issues').select('id,issue_number,publish_date,pdf_path').not('pdf_path', 'is', null).order('issue_number', { ascending: false }).limit(60));
+    // רק גיליונות שהועלה להם PDF (מסננים כאן ולא בשאילתה: גיליונות עתידיים פתוחים בלי PDF).
+    // הראשון ברשימה, ברירת המחדל, הוא הגיליון האחרון שיש לו PDF, כלומר גיליון השבוע.
+    _nlIssues = ((await run(db.from('issues').select('id,issue_number,publish_date,pdf_path').order('issue_number', { ascending: false }).limit(200))) || [])
+      .filter(i => i.pdf_path).slice(0, 60);
     const st = cache.settings || {};
     const on = String(st.newsletter_enabled || '0') === '1';
     const active = _nlSubs.filter(s => s.status === 'active').length;
