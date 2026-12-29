@@ -196,6 +196,7 @@ function aiPanelHtml(list) {
       ${a.transcript ? `<div class="ai-transcript">
         <button class="btn btn-sm btn-ghost" onclick="document.getElementById('${tid}').classList.toggle('hidden')">הצג / הסתר תמלול</button>
         <div id="${tid}" class="hidden"><pre>${esc(a.transcript)}</pre></div></div>` : ''}
+      ${typeof cfbHtml === 'function' ? cfbHtml(a, a._fb) : ''}
     </div>`;
   }).join('');
 }
@@ -283,6 +284,11 @@ async function aiEdit(id, idx) {
       try {
         if (aiInsightsOn()) {
           const list = await loadLeadAnalysis(id);
+          // משוב הנציגה על כל שיחה (daily-lesson.js, כבוי כברירת מחדל)
+          if (typeof cfbLoad === 'function') {
+            const fbm = await cfbLoad(list.map(a => a.id));
+            list.forEach(a => { a._fb = fbm[a.id]; });
+          }
           const html = aiPanelHtml(list);
           if (html) {
             const modal = document.getElementById('viewModal');
