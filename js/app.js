@@ -105,6 +105,7 @@ await refreshCache();
 await updateClockButton();
 openPage('dash');
 try { if (typeof agentBarInit === 'function') agentBarInit(); } catch (e) { }
+try { if (typeof dailyLessonMaybeShow === 'function') dailyLessonMaybeShow(); } catch (e) { } // שיעור הבוקר לסוכני מכירות (daily-lesson.js)
 try { if (typeof waDeepLink === 'function') waDeepLink(); } catch (e) { } // קישור ישיר לשיחת וואטסאפ מהמייל
 // התראות ופעמון ההודעות נדחים — כל אחד יורה שאילתה משלו, ואם הם רצים יחד עם
 // טעינת המטמון והדשבורד הם מעמיסים על רגע הכניסה. דחייה קצרה נותנת לדשבורד
