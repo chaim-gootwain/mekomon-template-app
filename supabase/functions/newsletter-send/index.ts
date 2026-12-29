@@ -195,9 +195,10 @@ Deno.serve(async (req) => {
         const { data } = await admin.from("issues").select("id,issue_number,publish_date,pdf_path").eq("id", id).single();
         return data;
       }
-      const { data } = await admin.from("issues").select("id,issue_number,publish_date,pdf_path").not("pdf_path", "is", null)
-        .order("issue_number", { ascending: false }).limit(1);
-      return (data || [])[0] || null;
+      // הגיליון האחרון שיש לו PDF (גיליונות עתידיים פתוחים בלי PDF לא נבחרים)
+      const { data } = await admin.from("issues").select("id,issue_number,publish_date,pdf_path")
+        .order("issue_number", { ascending: false }).limit(200);
+      return (data || []).find((i: { pdf_path: string | null }) => !!i.pdf_path) || null;
     }
 
     const aws = keyId && secret ? new AwsClient({ accessKeyId: keyId, secretAccessKey: secret, region, service: "ses" }) : null;
