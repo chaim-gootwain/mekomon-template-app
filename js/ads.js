@@ -109,10 +109,10 @@ opts = opts || {};
 if (prefill.customer_id && !prefill.title) prefill.title = nameOf('customers', prefill.customer_id) || '';
 openForm('מודעה חדשה', [
 { name: 'customer_id', label: 'לקוח', type: 'customer', required: true, onpick: _adPickCustomer },
+{ name: 'issue_id', label: '📰 גיליון יעד — לבדוק!', type: 'select', options: 'issues', default: nextIssueId(), required: true, placeholder: '— בחר גיליון —' },
 { name: 'title', label: 'תיאור המודעה', required: true },
 { name: 'price_item_id', label: 'גודל (מהמחירון)', type: 'select', options: 'priceList' },
 { type: 'html', html: '<div id="adCatBox">' + _adCatHtml(prefill.customer_id, prefill.price_item_id) + '</div>' },
-{ name: 'issue_id', label: 'גיליון יעד', type: 'select', options: 'issues', default: nextIssueId(), required: true, placeholder: '— בחר גיליון —' },
 { name: 'requested_placement', label: 'מיקום מבוקש' },
 { name: 'price', label: 'מחיר (₪, ריק = לפי המחירון)', type: 'number' },
 { name: 'discount', label: 'הנחה (₪)', type: 'number', default: 0 },
@@ -122,6 +122,13 @@ openForm('מודעה חדשה', [
 { type: 'html', html: '<label>קבצים מהלקוח (תמונה / PDF / Word — אפשר כמה ביחד)</label><input type="file" id="adNewFile" multiple accept="' + AD_FILE_ACCEPT + '" style="width:100%">' },
 { name: 'notes', label: 'הערות פנימיות', type: 'textarea', rows: 2 },
 ], prefill || {}, async (rec) => {
+// גיליון שהיה מסומן מראש ולא שונה — אישור לפני שמירה (29.12.2026: מודעה ל-322 נשמרה ב-319)
+const _isel = document.getElementById('f_issue_id');
+const _issNo = nameOf('issues', rec.issue_id, 'issue') || '';
+// מהזנת מודעות לגיליון (opts.onSaved + גיליון מוגדר) הגיליון נבחר במכוון — בלי שאלה
+if (_isel && !_isel.dataset.touched && !(opts.onSaved && prefill.issue_id) && !confirm(`המודעה תישמר ל${_issNo || 'גיליון שנבחר'}. נכון?\n\nאם לא — לחץ "ביטול" ובחר גיליון אחר.`)) {
+  _isel.focus(); throw new Error('issue-confirm-cancel');
+}
 const cust = cache.customers.find(c => c.id === rec.customer_id);
 if (cust) rec.agent_id = cust.agent_id;
 if (typeof checkDebtGate === 'function') { const _okDebt = await checkDebtGate(rec.customer_id, 'הכנסת מודעה חדשה'); if (!_okDebt) throw new Error('debt-gate-cancel'); }
@@ -162,10 +169,15 @@ if (_r.failed.length) toast('המודעה נשמרה, אך העלאת ' + _r.fai
 await addInteraction('ad', data.id, 'המודעה נוצרה ידנית');
 // חבילות (#6): אם ללקוח חבילה פעילה עם יתרה — הצעת שיוך שמורידה מהמונה
 if (!data.contract_id && typeof packageLinkAd === 'function') { try { await packageLinkAd(data.id, rec.customer_id); } catch (e) { } }
-toast('המודעה נוספה');
+toast('✓ המודעה נשמרה ל' + (_issNo || 'גיליון'));
 // opts.onSaved — המסך שקרא לטופס מטפל בהמשך (למשל הזנת מודעות לגיליון נשארת פתוחה)
 if (typeof opts.onSaved === 'function') opts.onSaved(data); else openPage('ads');
 });
+const _isel = document.getElementById('f_issue_id');
+if (_isel) {
+  _isel.style.cssText += ';border:2px solid #f59e0b;background:#fffbeb;font-weight:700';
+  _isel.addEventListener('change', () => { _isel.dataset.touched = '1'; });
+}
 }
 
 /* --- כרטיס מודעה: תצוגה + כפתורי ניתוב לפי תפקיד וסטטוס --- */
