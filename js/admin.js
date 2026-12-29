@@ -205,11 +205,11 @@ el.innerHTML = `
 <label style="display:flex;gap:8px;align-items:center;margin-top:8px">
 חיוג דרך:
 <select id="setDialProv" onchange="dialProviderSave(this.value)" style="width:auto">
-<option value="voicenter" ${dialProvider() === 'voicenter' ? 'selected' : ''}>Voicenter</option>
-<option value="technoline" ${dialProvider() === 'technoline' ? 'selected' : ''}>טכנוליין</option>
+<option value="voicenter" ${dialProviderGlobal() === 'voicenter' ? 'selected' : ''}>Voicenter</option>
+<option value="technoline" ${dialProviderGlobal() === 'technoline' ? 'selected' : ''}>טכנוליין</option>
 </select>
 </label>
-<p class="muted" style="font-size:.78rem;margin-top:4px">בטכנוליין: שלוחת כל סוכן נקבעת במסך "סוכנים" (שלוחה טכנוליין), והסוכן עונה ב-Zoiper.</p>
+<p class="muted" style="font-size:.78rem;margin-top:4px">בטכנוליין: שלוחת כל סוכן נקבעת במסך "סוכנים" (שלוחה טכנוליין), והסוכן עונה ב-Zoiper. כדי להעביר סוכן אחד בכל פעם, השאירו כאן Voicenter והדליקו "חיוג: טכנוליין" לסוכן במסך "סוכנים".</p>
 </div>
 
 <div class="card card-pad">
