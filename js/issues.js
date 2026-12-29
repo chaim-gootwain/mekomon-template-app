@@ -279,13 +279,13 @@ ${_fpToolbarMenu('fpMenuEntry', 'מודעות ושיבוץ', [
     : `<button class="btn" onclick="ccMenuClose();fpAutoArrange()">🧩 סידור אוטומטי</button>`) : ''
 ], canEdit && _fpDealsN ? _fpDealsN : 0)}
 ${_fpToolbarMenu('fpMenuPrint', 'הפקה ודפוס', [
-  // canProduce: בדיקה לפני דפוס, עמודי כתבות, PDF לאישור והרכבה לדפוס — גם לגרפיקה
+  // canProduce: בדיקה לפני דפוס, עמודי כתבות ו-PDF לאישור — גם לגרפיקה (כפתור 'הרכבת PDF לדפוס' הוסר מהממשק לבקשת חיים, 29.12.2026; הפונקציה fpBuildPrintPdf נשארה)
   `<button class="btn" onclick="ccMenuClose();fpPrint()">🖨 הדפסה</button>`,
   `<button class="btn" onclick="ccMenuClose();fpEmailToGraphics()">✉️ שלח לגרפיקאית</button>`,
   typeof fpDownloadAllAds === 'function' ? `<button class="btn" onclick="ccMenuClose();fpDownloadAllAds()">🔗 קישור לכל המודעות</button>` : '',
   canProduce ? `<button class="btn" onclick="ccMenuClose();openPreprintCheck(${_fpIssue.id})">✅ בדיקה לפני דפוס</button>` : '',
   canEdit ? `<button class="btn" onclick="ccMenuClose();openPrintVerify(${_fpIssue.id})">🔍 אמת מול מודפס</button>` : '',
-  canProduce && typeof fpBuildPrintPdf === 'function' && typeof pibConfig === 'function' && pibConfig().master_path ? `<button class="btn" onclick="ccMenuClose();fpEditorialShow()">📰 עמודי כתבות (PDF אחד)</button><button class="btn" onclick="ccMenuClose();fpBuildPrintPdf(true)">📝 PDF לאישור (קובץ קל)</button><button class="btn" onclick="ccMenuClose();fpBuildPrintPdf()">📄 הרכבת PDF לדפוס</button>` : ''
+  canProduce && typeof fpBuildPrintPdf === 'function' && typeof pibConfig === 'function' && pibConfig().master_path ? `<button class="btn" onclick="ccMenuClose();fpEditorialShow()">📰 עמודי כתבות (PDF אחד)</button><button class="btn" onclick="ccMenuClose();fpBuildPrintPdf(true)">📝 PDF לאישור (קובץ קל)</button>` : ''
 ])}
 ${_fpToolbarMenu('fpMenuMoney', 'כספים', [
   ['admin','sales'].includes(profile.role) ? `<button class="btn" onclick="ccMenuClose();openIssueCosts(${_fpIssue.id})">💸 עלויות הגיליון</button>` : '',
