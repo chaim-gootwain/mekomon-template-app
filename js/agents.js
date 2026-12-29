@@ -33,9 +33,22 @@ renderTable(document.getElementById('agentsTable'), _agentsShowInactive ? _agent
 { h: 'טלפון', f: r => `<span dir="ltr">${esc(r.phone)}</span>` },
 { h: 'יעד חודשי', f: r => money(r.monthly_target) || '—' },
 { h: 'בונוס', f: r => r.bonus_type === 'none' ? '—' : (r.bonus_type === 'fixed' ? money(r.bonus_value) : r.bonus_value + '%') },
+{ h: 'חיוג', f: r => `<button class="btn btn-sm ${r.dial_technoline ? '' : 'btn-ghost'}" title="לחיצה מעבירה בין Voicenter לטכנוליין" onclick="event.stopPropagation();agentDialToggle(${Number(r.id)})">${r.dial_technoline ? 'טכנוליין' : 'Voicenter'}</button>` },
 ], { onRow: r => agentEdit(r.id), empty: 'אין סוכנים עדיין — הוסף את הראשון' });
 }
 };
+
+/* מתג חיוג לסוכן: Voicenter ↔ טכנוליין (רק אם יש לו שלוחת טכנוליין) */
+async function agentDialToggle(id) {
+const a = _agents.find(x => x.id === id);
+if (!a) return;
+const on = !a.dial_technoline;
+if (on && !String(a.technoline_ext || '').trim()) { toast('קודם צריך להזין לסוכן שלוחה (טכנוליין) בעריכת הסוכן', true); return; }
+await run(db.from('agents').update({ dial_technoline: on }).eq('id', id));
+await refreshCache();
+toast(on ? a.name + ' מחייג/ת עכשיו דרך טכנוליין' : a.name + ' חזר/ה לחייג דרך Voicenter');
+openPage('agents');
+}
 
 function agentsToggleInactive() { _agentsShowInactive = !_agentsShowInactive; openPage('agents'); }
 

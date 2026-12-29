@@ -539,8 +539,15 @@ function telephonyOn() {
   return v === '1' || v === 1 || v === true || v === 'true';
 }
 /* ספק החיוג: 'voicenter' (ברירת מחדל, call-dial) או 'technoline' (technoline-dial) */
-function dialProvider() {
+function dialProviderGlobal() {
   return cache.settings.dial_provider === 'technoline' ? 'technoline' : 'voicenter';
+}
+/* ספק החיוג למשתמש המחובר: טכנוליין אם ההגדרה הכללית היא טכנוליין,
+   או אם לסוכן שלו מופעל "חיוג דרך טכנוליין" במסך סוכנים. אחרת Voicenter. */
+function dialProvider() {
+  if (dialProviderGlobal() === 'technoline') return 'technoline';
+  const me = typeof profile !== 'undefined' && profile ? (cache.agents || []).find(a => a.profile_id === profile.id) : null;
+  return me && me.dial_technoline === true ? 'technoline' : 'voicenter';
 }
 /* כפתור חייגן — מחזיר '' כשהטלפוניה כבויה.
    entityType/entityId (רשות): 'customer'/'lead' + id, לייחוס השיחה ביומן */
