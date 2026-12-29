@@ -28,6 +28,10 @@ const NL_ERR_TEXT = {
   'issue-has-no-pdf': 'לגיליון הזה עוד לא הועלה PDF בארכיון',
   'missing-config': 'חסרות הגדרות לשליחה — ראה את הכרטיס העליון',
   'bad-test-address': 'כתובת הבדיקה לא תקינה',
+  'no-ai-key': 'חסר מפתח AI ‏(ANTHROPIC_API_KEY) ב-Supabase',
+  'ai-no-credit': 'נגמר הקרדיט של שירות ה-AI (Anthropic)',
+  'pdf-too-big': 'קובץ ה-PDF גדול מדי להכנת תקציר — אפשר לכתוב אותו ידנית',
+  'summary-failed': 'הכנת התקציר נכשלה — אפשר לנסות שוב או לכתוב ידנית',
 };
 function _nlErr(data, error) {
   const code = (data && data.error) || (error && error.message) || 'לא ידוע';
@@ -81,6 +85,13 @@ ${_nlIssues.map(i => `<option value="${i.id}">גיליון ${i.issue_number}${i.
 <button class="btn btn-sm btn-ghost hidden" id="nlRetryBtn" onclick="nlSend(true)">↻ שליחה חוזרת לכושלים</button>
 </div>
 <div id="nlIssueBox" class="muted" style="margin-top:8px;font-size:.85rem"></div>
+<div class="field" style="margin-top:12px"><label>מה בגיליון — נכנס למייל מעל הכפתור, שורה לכל פריט (ריק = בלי תקציר)</label>
+<textarea id="nlSummary" rows="4" oninput="_nlSumDirty=true" placeholder="המערכת מכינה את התקציר מה-PDF של הגיליון..."></textarea></div>
+<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+<button class="btn btn-sm btn-ghost" onclick="nlSaveSummary()">שמירת התקציר</button>
+<button class="btn btn-sm btn-ghost" id="nlSumRegen" onclick="nlRegenSummary(false)">↻ הכנה מחדש מה-PDF</button>
+<span id="nlSumMsg" class="muted" style="font-size:.8rem"></span>
+</div>
 </div>
 
 <div class="card card-pad" style="margin-bottom:14px">
@@ -172,6 +183,7 @@ async function nlIssueStatus() {
   if (c.pending || c.sending) parts.push(`⏳ ${(c.pending || 0) + (c.sending || 0)} ממתינים`);
   if (c.sent && data.not_yet) parts.push(`${data.not_yet} מנויים חדשים עוד לא קיבלו`);
   box.textContent = parts.join(' · ');
+  _nlShowSummary(data);
   nlDrawSignup(data);
   const retry = document.getElementById('nlRetryBtn');
   if (retry) retry.classList.toggle('hidden', !c.failed);
@@ -205,8 +217,52 @@ async function nlSaveTmpl() {
   nlIssueStatus();
 }
 
+// ---------- תקציר "מה בגיליון" ----------
+let _nlSumIssue = null, _nlSumDirty = false, _nlSumBusy = false;
+function _nlSumMsg(t) { const m = document.getElementById('nlSumMsg'); if (m) m.textContent = t || ''; }
+function _nlShowSummary(data) {
+  const ta = document.getElementById('nlSummary'); if (!ta || !data.issue) return;
+  const changed = _nlSumIssue !== data.issue.id;
+  if (!changed && _nlSumDirty) return; // לא דורסים עריכה שלא נשמרה
+  _nlSumIssue = data.issue.id;
+  const s = data.summary || {};
+  if (s.exists) { ta.value = s.text || ''; _nlSumDirty = false; _nlSumMsg(s.text ? '' : 'אין תקציר לגיליון הזה'); return; }
+  if (changed || !_nlSumBusy) { ta.value = ''; _nlSumDirty = false; }
+  if (data.issue.has_pdf) nlRegenSummary(true);
+}
+async function nlRegenSummary(auto) {
+  const issueId = _nlSumIssue; if (!issueId || _nlSumBusy) return;
+  if (!auto && _nlSumDirty && !confirm('להחליף את מה שכתבת בתקציר חדש מה-PDF?')) return;
+  _nlSumBusy = true; _nlSumMsg('⏳ מכין תקציר מה-PDF של הגיליון (עד דקה)...');
+  const btn = document.getElementById('nlSumRegen'); if (btn) btn.disabled = true;
+  try {
+    const { data, error } = await _nlCall({ action: 'summary', issue_id: issueId, regenerate: !auto });
+    if (_nlSumIssue !== issueId) return; // בינתיים נבחר גיליון אחר
+    if (!data || !data.ok) { _nlSumMsg('⚠ ' + _nlErr(data, error)); return; }
+    const ta = document.getElementById('nlSummary');
+    if (ta && !(auto && _nlSumDirty)) { ta.value = data.text || ''; _nlSumDirty = false; }
+    _nlSumMsg(data.generated ? '✓ התקציר הוכן אוטומטית — אפשר לערוך ולשמור' : '');
+  } finally { _nlSumBusy = false; if (btn) btn.disabled = false; }
+}
+async function nlSaveSummary(silent) {
+  const issueId = _nlSumIssue; const ta = document.getElementById('nlSummary');
+  if (!issueId || !ta) return true;
+  const { data, error } = await _nlCall({ action: 'save_summary', issue_id: issueId, text: ta.value });
+  if (!data || !data.ok) { toast('שמירת התקציר נכשלה: ' + _nlErr(data, error), true); return false; }
+  ta.value = data.text || ''; _nlSumDirty = false;
+  if (!silent) toast('✓ התקציר נשמר');
+  _nlSumMsg(data.text ? '' : 'אין תקציר לגיליון הזה');
+  return true;
+}
+// לפני בדיקה/שליחה: עריכה שלא נשמרה נשמרת קודם, כדי שהמייל ייצא כפי שנראה בתיבה
+async function _nlFlushSummary(issueId) {
+  if (_nlSumDirty && _nlSumIssue === issueId) return await nlSaveSummary(true);
+  return true;
+}
+
 async function nlTest() {
   const issueId = Number((document.getElementById('nlIssue') || {}).value) || null;
+  if (!(await _nlFlushSummary(issueId))) return;
   const to = prompt('לאיזו כתובת לשלוח מייל בדיקה?', (profile && profile.email) || '');
   if (!to) return;
   toast('שולח מייל בדיקה...');
@@ -220,6 +276,7 @@ async function nlSend(retryFailed) {
   const sel = document.getElementById('nlIssue');
   const issueId = sel && Number(sel.value);
   if (!issueId) { toast('בחר גיליון', true); return; }
+  if (!(await _nlFlushSummary(issueId))) return;
   const { data: s, error: sErr } = await _nlCall({ action: 'status', issue_id: issueId });
   if (!s || !s.ok) { toast('שגיאה: ' + _nlErr(s, sErr), true); return; }
   if ((s.missing || []).length) { toast(NL_ERR_TEXT['missing-config'], true); return; }
