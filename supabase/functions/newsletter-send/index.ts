@@ -9,6 +9,11 @@
 //   status {issue_id}          — כמה מנויים פעילים, כמה נשלחו/נכשלו לגיליון,
 //                                ומה חסר בהגדרות. לא שולח.
 //   test   {to, issue_id?}     — מייל דוגמה אחד לכתובת הזאת בלבד.
+//   summary {issue_id, regenerate?}
+//                              — "מה בגיליון": התקציר שנשמר לגיליון, ואם אין
+//                                (או regenerate) — מכין אותו מה-PDF (Claude) ושומר.
+//   save_summary {issue_id, text}
+//                              — שמירת תקציר שהמנהל ערך. טקסט ריק = בלי תקציר.
 //   send   {issue_id, retry_failed?}
 //                              — שולח את המנה הבאה (עד ~50 שניות לקריאה)
 //                                ומחזיר כמה נשארו. הממשק קורא שוב עד 0.
@@ -27,6 +32,10 @@
 //   AWS_SES_REGION      — ברירת מחדל eu-central-1
 //   AWS_SES_MAX_RATE    — מיילים לשנייה, ברירת מחדל 8 (מגבלת SES בדרך כלל 14)
 //   AWS_SES_CONFIGURATION_SET — רשות
+//   ANTHROPIC_API_KEY   — לתקציר האוטומטי (משותף עם שאר פונקציות ה-AI)
+//   NEWSLETTER_SUMMARY_MODEL — רשות, ברירת מחדל claude-sonnet-5-5
+// התקציר נשמר ב-settings תחת newsletter_summary_<issue_id>. אם עוד אין תקציר
+// בזמן שליחה/בדיקה — הוא מוכן אוטומטית; כישלון בהכנה לא עוצר את השליחה.
 // הגדרות (settings): newsletter_enabled, newsletter_from_email,
 //   newsletter_from_name, newsletter_reply_to, newsletter_subject,
 //   newsletter_intro, app_base_url (נשמר אוטומטית בכניסת מנהל).
@@ -130,8 +139,68 @@ function fill(tmpl: string, vars: Record<string, string>) {
   return s.replace(/[ \t]+([,.!?])/g, "$1").replace(/[ \t]{2,}/g, " ");
 }
 
-function renderMail(o: { intro: string; num: string; date: string; viewUrl: string; unsubPage: string; signupUrl: string; fromName: string }) {
+// ---------- תקציר "מה בגיליון" ----------
+const SUMMARY_MODEL = Deno.env.get("NEWSLETTER_SUMMARY_MODEL") || "claude-sonnet-5-5";
+const SUMMARY_MAX_PDF = 22 * 1024 * 1024; // מעל זה הבקשה ל-API גדולה מדי
+const summaryKey = (issueId: number) => `newsletter_summary_${issueId}`;
+function summaryLines(t: string) {
+  return String(t || "").split(/\r?\n/).map((l) => l.replace(/^\s*[-•*·]\s*/, "").trim()).filter(Boolean).slice(0, 6);
+}
+async function generateSummary(pdfBytes: Uint8Array): Promise<string> {
+  const apiKey = Deno.env.get("ANTHROPIC_API_KEY") || "";
+  if (!apiKey) throw new Error("no-ai-key");
+  if (pdfBytes.length > SUMMARY_MAX_PDF) throw new Error("pdf-too-big");
+  const system = `אתה עורך במקומון "${PAPER}". תקבל את ה-PDF של הגיליון השבועי.
+כתוב תקציר קצר לראש המייל השבועי לקוראים: "מה בגיליון השבוע".
+כללים:
+- 2 עד 4 שורות, כל שורה פריט תוכן אחד מהגיליון: כתבה, ידיעה, אירוע ביישוב, טור או מדור.
+- רק תוכן מערכתי וקהילתי. לא מודעות, לא מבצעים, לא שמות של עסקים מפרסמים, לא טלפונים, לא מחירים.
+- רק מה שכתוב בגיליון. בלי להמציא ובלי להוסיף פרטים שאינם בו.
+- עברית טבעית וחמה, משפט קצר לכל שורה (עד כ-15 מילים), בלי סימני קריאה מיותרים.
+- בלי פתיחה ובלי סיום. בלי מספור.
+החזר JSON בלבד, בלי גדרות קוד: {"lines": ["...", "..."]}`;
+  const r = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01", "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: SUMMARY_MODEL,
+      max_tokens: 600,
+      system,
+      messages: [{
+        role: "user",
+        content: [
+          { type: "document", source: { type: "base64", media_type: "application/pdf", data: b64(pdfBytes) } },
+          { type: "text", text: "הכן את התקציר לגיליון הזה." },
+        ],
+      }],
+    }),
+  });
+  const t = await r.text();
+  if (!r.ok) {
+    if (/credit balance is too low/i.test(t)) throw new Error("ai-no-credit");
+    throw new Error(`ai ${r.status}: ${t.slice(0, 200)}`);
+  }
+  let out = "";
+  try { out = ((JSON.parse(t).content || []) as { type: string; text?: string }[]).filter((c) => c.type === "text").map((c) => c.text || "").join(""); }
+  catch (_e) { throw new Error("ai-bad-response"); }
+  const m = out.match(/\{[\s\S]*\}/);
+  let lines: string[] = [];
+  try { lines = (JSON.parse(m ? m[0] : out).lines || []).map((l: unknown) => String(l || "").trim()).filter(Boolean); }
+  catch (_e) { lines = summaryLines(out); }
+  lines = lines.slice(0, 4).map((l) => l.replace(/[\r\n]+/g, " ").slice(0, 160));
+  if (!lines.length) throw new Error("ai-empty");
+  return lines.join("\n");
+}
+
+function renderMail(o: { intro: string; num: string; date: string; viewUrl: string; unsubPage: string; signupUrl: string; fromName: string; summary?: string }) {
   const introHtml = escHtml(o.intro).replace(/\n/g, "<br>");
+  const sumLines = summaryLines(o.summary || "");
+  const sumHtml = sumLines.length
+    ? `<div style="margin:18px 0 0;padding:14px 16px;background:#f5f7fc;border-radius:10px;border-right:4px solid ${COLOR_BRAND}">
+<div style="font-weight:bold;margin-bottom:6px">בגיליון השבוע:</div>
+<ul style="margin:0;padding:0 18px 0 0">${sumLines.map((l) => `<li style="margin:3px 0">${escHtml(l)}</li>`).join("")}</ul></div>`
+    : "";
+  const sumText = sumLines.length ? `\nבגיליון השבוע:\n${sumLines.map((l) => "• " + l).join("\n")}\n` : "";
   const html = `<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
 <body style="margin:0;padding:0;background:#f3f4f8;font-family:Arial,Helvetica,sans-serif;direction:rtl">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f4f8"><tr><td align="center" style="padding:24px 12px">
@@ -139,7 +208,7 @@ function renderMail(o: { intro: string; num: string; date: string; viewUrl: stri
 <tr><td style="background:${COLOR_DARK};color:#ffffff;text-align:center;padding:22px 16px;font-size:24px;font-weight:bold">${escHtml(o.fromName)}</td></tr>
 <tr><td style="padding:24px 22px;text-align:right;font-size:16px;line-height:1.6;color:#1c2438">
 <div style="font-size:14px;color:#64748b;margin-bottom:10px">גיליון ${escHtml(o.num)}${o.date ? " · " + escHtml(o.date) : ""}</div>
-<div>${introHtml}</div>
+<div>${introHtml}</div>${sumHtml}
 <div style="text-align:center;margin:26px 0 8px">
 <a href="${escHtml(o.viewUrl)}" style="display:inline-block;background:${COLOR_BRAND};color:#ffffff;text-decoration:none;font-weight:bold;font-size:18px;padding:14px 34px;border-radius:10px">לקריאת הגיליון</a>
 </div>${o.signupUrl ? `<div style="text-align:center;margin:18px 0 0;font-size:14px;color:#475569">קיבלתם את המייל מחבר?
@@ -148,7 +217,7 @@ function renderMail(o: { intro: string; num: string; date: string; viewUrl: stri
 קיבלתם את המייל כי נרשמתם לקבלת הגיליון של ${escHtml(o.fromName)}.<br>
 <a href="${escHtml(o.unsubPage)}" style="color:#64748b">להסרה מהרשימה</a>
 </td></tr></table></td></tr></table></body></html>`;
-  const text = `${o.intro}\n\nגיליון ${o.num}${o.date ? " · " + o.date : ""}\nלקריאת הגיליון: ${o.viewUrl}\n${o.signupUrl ? `\nקיבלתם את המייל מחבר? להרשמה לקבלת הגיליון כל שבוע: ${o.signupUrl}\n` : ""}\n--\nלהסרה מהרשימה: ${o.unsubPage}\n`;
+  const text = `${o.intro}\n${sumText}\nגיליון ${o.num}${o.date ? " · " + o.date : ""}\nלקריאת הגיליון: ${o.viewUrl}\n${o.signupUrl ? `\nקיבלתם את המייל מחבר? להרשמה לקבלת הגיליון כל שבוע: ${o.signupUrl}\n` : ""}\n--\nלהסרה מהרשימה: ${o.unsubPage}\n`;
   return { html, text };
 }
 
@@ -202,6 +271,27 @@ Deno.serve(async (req) => {
       return (data || []).find((i: { pdf_path: string | null }) => !!i.pdf_path) || null;
     }
 
+    // ---- תקציר "מה בגיליון" ----
+    async function readSummary(issueId: number): Promise<{ exists: boolean; text: string }> {
+      const { data } = await admin.from("settings").select("value").eq("key", summaryKey(issueId)).limit(1);
+      if (!data || !data.length) return { exists: false, text: "" };
+      return { exists: true, text: String(data[0].value ?? "") };
+    }
+    async function makeSummary(issue: { id: number; pdf_path: string | null }): Promise<string> {
+      if (!issue.pdf_path) throw new Error("issue-has-no-pdf");
+      const { data: file, error } = await admin.storage.from("issues-archive").download(issue.pdf_path);
+      if (error || !file) throw new Error("pdf-download-failed");
+      const text = await generateSummary(new Uint8Array(await file.arrayBuffer()));
+      await admin.from("settings").upsert({ key: summaryKey(issue.id), value: text });
+      return text;
+    }
+    // לשליחה/בדיקה: התקציר השמור, ואם אין — מכינים עכשיו. כישלון = מייל בלי תקציר.
+    async function summaryForSend(issue: { id: number; pdf_path: string | null }): Promise<string> {
+      const s = await readSummary(issue.id);
+      if (s.exists) return s.text;
+      try { return await makeSummary(issue); } catch (e) { console.error("summary failed", String(e)); return ""; }
+    }
+
     const aws = keyId && secret ? new AwsClient({ accessKeyId: keyId, secretAccessKey: secret, region, service: "ses" }) : null;
     async function sesSend(to: string, raw: string) {
       const payload: Record<string, unknown> = {
@@ -220,7 +310,7 @@ Deno.serve(async (req) => {
       try { return (JSON.parse(t).MessageId as string) || ""; } catch (_e) { return ""; }
     }
 
-    function mailFor(issue: { id: number; issue_number: number; publish_date: string | null }, sub: { name?: string | null; unsub_token: string }, to: string, viewOverride?: string) {
+    function mailFor(issue: { id: number; issue_number: number; publish_date: string | null }, sub: { name?: string | null; unsub_token: string }, to: string, viewOverride?: string, summary?: string) {
       const num = String(issue.issue_number ?? issue.id);
       const date = heDate(issue.publish_date);
       const vars = { num, date, name: String(sub.name || "").trim() };
@@ -231,7 +321,7 @@ Deno.serve(async (req) => {
       const unsubUrl = `${fn}?a=unsub&t=${sub.unsub_token}`;
       const unsubPage = `${base}/portal/unsubscribe.html?t=${sub.unsub_token}`;
       const signupUrl = /^https:\/\//.test(base) ? `${base}/portal/subscribe.html` : "";
-      const { html, text } = renderMail({ intro, num, date, viewUrl, unsubPage, signupUrl, fromName });
+      const { html, text } = renderMail({ intro, num, date, viewUrl, unsubPage, signupUrl, fromName, summary });
       return buildMime({ fromEmail, fromName, to, replyTo, subject, text, html, unsubUrl, unsubMailto: replyTo || fromEmail });
     }
 
@@ -266,6 +356,7 @@ Deno.serve(async (req) => {
       }
       if (issue) {
         res.issue = { id: issue.id, number: issue.issue_number, has_pdf: !!issue.pdf_path };
+        res.summary = await readSummary(issue.id);
         res.counts = await counts(issue.id);
         // מנויים פעילים שעדיין לא קיבלו את הגיליון הזה
         const { data: sentIds } = await admin.from("newsletter_sends").select("subscriber_id").eq("issue_id", issue.id);
@@ -274,6 +365,28 @@ Deno.serve(async (req) => {
         res.not_yet = (act || []).filter((r: { id: number }) => !have.has(r.id)).length;
       }
       return json(res);
+    }
+
+    // ================= summary =================
+    if (action === "summary") {
+      const issue = await loadIssue(body?.issue_id);
+      if (!issue) return json({ ok: false, error: "issue-not-found" }, 404);
+      if (!body?.regenerate) {
+        const s = await readSummary(issue.id);
+        if (s.exists) return json({ ok: true, text: s.text, generated: false });
+      }
+      try {
+        return json({ ok: true, text: await makeSummary(issue), generated: true });
+      } catch (e) {
+        const m = String((e as Error).message || e);
+        return json({ ok: false, error: ["no-ai-key", "pdf-too-big", "ai-no-credit", "issue-has-no-pdf"].includes(m) ? m : "summary-failed", detail: m.slice(0, 200) }, 500);
+      }
+    }
+    if (action === "save_summary") {
+      if (!body?.issue_id) return json({ ok: false, error: "issue-required" }, 400);
+      const text = summaryLines(String(body?.text ?? "")).map((l) => l.slice(0, 200)).join("\n");
+      await admin.from("settings").upsert({ key: summaryKey(Number(body.issue_id)), value: text });
+      return json({ ok: true, text });
     }
 
     // ================= test =================
@@ -287,7 +400,8 @@ Deno.serve(async (req) => {
       // והקישור לגיליון חתום ישירות לשבוע (לא דרך יומן השליחה)
       const { data: sg } = await admin.storage.from("issues-archive").createSignedUrl(issue.pdf_path, 60 * 60 * 24 * 7);
       if (!sg?.signedUrl) return json({ ok: false, error: "sign-failed" }, 500);
-      const raw = mailFor(issue, { name: "", unsub_token: "00000000-0000-0000-0000-000000000000" }, to, sg.signedUrl);
+      const summary = await summaryForSend(issue);
+      const raw = mailFor(issue, { name: "", unsub_token: "00000000-0000-0000-0000-000000000000" }, to, sg.signedUrl, summary);
       try {
         const mid = await sesSend(to, raw);
         return json({ ok: true, test: true, to, message_id: mid });
@@ -320,6 +434,21 @@ Deno.serve(async (req) => {
         await admin.from("newsletter_sends").update({ status: "pending", error: null }).eq("issue_id", issue.id).eq("status", "failed");
       }
 
+      // 4. התקציר: אותו נוסח לכל המנויים. אם עוד אין — מכינים פעם אחת;
+      //    אם ההכנה נכשלה, נשמר תקציר ריק כדי שכולם יקבלו אותו מייל.
+      let summary = "";
+      {
+        const s0 = await readSummary(issue.id);
+        if (s0.exists) summary = s0.text;
+        else {
+          try { summary = await makeSummary(issue); }
+          catch (e) {
+            console.error("summary failed", String(e));
+            await admin.from("settings").upsert({ key: summaryKey(issue.id), value: "" });
+          }
+        }
+      }
+
       let sent = 0, failed = 0, skipped = 0;
       const minGap = 1000 / maxRate;
       outer: while (Date.now() - started < TIME_BUDGET_MS) {
@@ -344,7 +473,7 @@ Deno.serve(async (req) => {
           }
           const t0 = Date.now();
           try {
-            const mid = await sesSend(sub.email, mailFor(issue, sub, sub.email));
+            const mid = await sesSend(sub.email, mailFor(issue, sub, sub.email, undefined, summary));
             await admin.from("newsletter_sends").update({ status: "sent", sent_at: new Date().toISOString(), message_id: mid, error: null }).eq("id", row.id);
             sent++;
           } catch (e) {
