@@ -191,11 +191,11 @@ function _waRender(kind) {
     const tpls = (typeof _commTemplate === 'function') ? ['thanks', 'payment', 'ad_ok'].map(k => `<button class="btn btn-sm btn-ghost" onclick="waEmailTpl('${k}')">${esc({ thanks: 'תודה', payment: 'תזכורת תשלום', ad_ok: 'אישור מודעה' }[k])}</button>`).join('') : '';
     composer = `${!e.email ? `<div class="field"><label for="waEmailAddr">כתובת מייל (תישמר בכרטיס)</label><input id="waEmailAddr" type="email" dir="ltr" placeholder="name@example.com"></div>` : `<div class="muted" style="font-size:.8rem">התשובה יוצאת במייל אל <b dir="ltr">${esc(e.email)}</b>.</div>`}
       <div class="field"><label for="waSubj">נושא${newTopic ? '' : ' (תשובה באותו שרשור)'}</label><input id="waSubj" value="${esc(subj)}" ${newTopic ? '' : 'readonly'}></div>
-      ${lastMail ? `<label style="display:flex;gap:6px;align-items:center;font-size:.85rem;cursor:pointer"><input type="checkbox" ${newTopic ? 'checked' : ''} onchange="_wa.newTopic=this.checked;_waRender('email')"> נושא חדש</label>` : ''}
+      ${lastMail ? `<label style="display:inline-flex;gap:6px;align-items:center;font-size:.85rem;cursor:pointer;width:auto"><input type="checkbox" ${newTopic ? 'checked' : ''} onchange="_wa.newTopic=this.checked;_waRender('email')"> נושא חדש</label>` : ''}
       ${tpls ? `<div class="wa-chips">${tpls}</div>` : ''}
       <div class="wa-compose">
         <label class="wa-sr" for="waText">המייל ל${esc(e.name || 'לקוח')}</label>
-        <textarea id="waText" rows="4" placeholder="כתוב את המייל..."></textarea>
+        <textarea id="waText" rows="3" placeholder="כתוב את המייל..."></textarea>
         <button class="btn wa-send wa-send-mail" id="waSendBtn" onclick="waSendEmail()">שליחה במייל</button>
       </div>`;
   } else if (kind === 'text') {
