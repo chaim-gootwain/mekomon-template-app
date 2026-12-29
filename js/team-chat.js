@@ -427,6 +427,7 @@ function fxEnsureCss() {
   #fxBubble{position:fixed;left:18px;bottom:18px;z-index:900;width:52px;height:52px;border-radius:50%;border:0;cursor:pointer;
     background:var(--brand);color:#fff;font-size:1.35rem;box-shadow:0 6px 18px rgba(15,23,42,.28);display:flex;align-items:center;justify-content:center;transition:transform .15s}
   #fxBubble:hover{transform:scale(1.07)}
+  @media (max-width:760px){#fxBubble{left:10px;bottom:auto;top:45%;width:40px;height:40px;font-size:1.1rem;opacity:.85}#fxPanel{bottom:auto;top:10%}}
   #fxBubble:focus-visible{outline:3px solid var(--brand-light);outline-offset:2px}
   #fxBubble[disabled]{opacity:.6;cursor:wait}
   #fxPanel{position:fixed;left:18px;bottom:80px;z-index:901;width:min(360px,calc(100vw - 36px));background:#fff;border:1px solid var(--line);

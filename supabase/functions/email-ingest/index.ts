@@ -34,6 +34,16 @@ export function stripQuoted(text) {
   }
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 4000);
 }
+/* מייל שהועבר (Forward) מכתובת של העיתון: השולח האמיתי מופיע בגוף ("From:" / "מאת:") */
+export function forwardedFrom(text) {
+  const re = /^\s*(?:From|מאת)\s*:\s*(.*)$/gim;
+  let m;
+  while ((m = re.exec(String(text || '')))) {
+    const a = addrOf(m[1]);
+    if (a) return a;
+  }
+  return '';
+}
 function sameSecret(a, b) {
   const ab = new TextEncoder().encode(String(a)), bb = new TextEncoder().encode(String(b));
   let diff = ab.length ^ bb.length;
@@ -98,24 +108,38 @@ if (typeof Deno !== 'undefined' && Deno.serve) Deno.serve(async (req) => {
       st.conv_email_mailbox = mailbox;
     }
     const msgs = Array.isArray(body?.messages) ? body.messages.slice(0, 200) : [];
+    // כתובות של העיתון עצמו (התיבה, הצוות, כתובת ההתראות) — לא משייכים לפיהן ללקוח.
+    // לקוח שבטעות נרשמה אצלו כתובת של העיתון "תפס" כל מייל פנימי (29.12.2026: "קמח עץ השדה").
+    const own = new Set([mailbox, String(st.conv_email_mailbox || '').toLowerCase(), String(st.whatsapp_reply_email || '').toLowerCase()].filter(Boolean));
+    try {
+      const { data: us } = await svc.auth.admin.listUsers({ page: 1, perPage: 200 });
+      (us?.users || []).forEach((u) => { const e = String(u.email || '').toLowerCase(); if (e) own.add(e); });
+    } catch (_) { /* בלי רשימת צוות — רק התיבה */ }
     let stored = 0, skipped = 0;
     for (const m of msgs) {
       const id = String(m?.id || '').slice(0, 200);
       if (!id) { skipped++; continue; }
-      const from = addrOf(m.from);
+      let from = addrOf(m.from);
       const tos = allAddrs(m.to);
-      const out = !!mailbox && from === mailbox;
+      // מייל שהועבר מכתובת פנימית — משייכים לפי השולח המקורי שבגוף המייל
+      let forwarded = false;
+      if (from && from !== mailbox && own.has(from)) {
+        const orig = forwardedFrom(m.text);
+        if (!orig || own.has(orig)) { skipped++; continue; }
+        from = orig; forwarded = true;
+      }
+      const out = !forwarded && !!mailbox && from === mailbox;
       // נכנס: לפי השולח. יוצא (תשובה שנכתבה ישר ב-Gmail): לפי הנמען הראשון שמוכר
       let match = null, other = '';
       for (const a of (out ? tos : [from])) {
-        if (!a || a === mailbox) continue;
+        if (!a || a === mailbox || own.has(a)) continue;
         const { data } = await svc.rpc('conv_match_email', { p_email: a });
         const c = (data || []).find((x) => x.entity === 'customer') || (data || [])[0];
         if (c) { match = c; other = a; break; }
       }
       if (!match) { skipped++; continue; }
       const ent = { type: match.entity, id: match.id, agent_id: match.agent_id };
-      const text = stripQuoted(m.text);
+      const text = forwarded ? String(m.text || '').replace(/\r/g, '').trim().slice(0, 4000) : stripQuoted(m.text);
       const sentAt = m.date && !isNaN(Date.parse(m.date)) ? new Date(m.date).toISOString() : new Date().toISOString();
       // קבצים מצורפים (מסקריפט Apps Script בגרסה החדשה): [{name, mime, b64}] — נשמרים ב-ad-files/conv/email/
       const atts = [];
