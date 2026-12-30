@@ -28,6 +28,7 @@ const WA_KINDS = {
   invoice_payment: { label: 'חשבונית לתשלום', desc: 'קובץ החשבונית, מספר וסכום, וכפתור "לתשלום" עם קישור לסליקה.' },
   text: { label: 'הודעה חופשית', desc: 'טקסט חופשי — רק עד 24 שעות מההודעה האחרונה של הלקוח.' },
 };
+const WA_EMAIL_DEFAULT_SUBJ = 'פרסום בעיתון @@PAPER_NAME@@';
 const WA_CONSENT_SOURCES = ['בטלפון', 'בכתב / במייל', 'פנים אל פנים', 'בטופס באתר'];
 
 function waOn() { return String((cache.settings || {}).whatsapp_cloud_enabled || '0') === '1'; }
@@ -187,7 +188,7 @@ function _waRender(kind) {
   if (isEmail) {
     const lastMail = s.msgs.find(m => _waCh(m) === 'email');
     const newTopic = s.newTopic || !lastMail;
-    const subj = newTopic ? '' : (/^\s*re\s*:/i.test(lastMail.subject || '') ? lastMail.subject : 'Re: ' + (lastMail.subject || ''));
+    const subj = newTopic ? WA_EMAIL_DEFAULT_SUBJ : (/^\s*re\s*:/i.test(lastMail.subject || '') ? lastMail.subject : 'Re: ' + (lastMail.subject || ''));
     const tpls = (typeof _commTemplate === 'function') ? ['thanks', 'payment', 'ad_ok'].map(k => `<button class="btn btn-sm btn-ghost" onclick="waEmailTpl('${k}')">${esc({ thanks: 'תודה', payment: 'תזכורת תשלום', ad_ok: 'אישור מודעה' }[k])}</button>`).join('') : '';
     composer = `${!e.email ? `<div class="field"><label for="waEmailAddr">כתובת מייל (תישמר בכרטיס)</label><input id="waEmailAddr" type="email" dir="ltr" placeholder="name@example.com"></div>` : `<div class="muted" style="font-size:.8rem">התשובה יוצאת במייל אל <b dir="ltr">${esc(e.email)}</b>.</div>`}
       <div class="field"><label for="waSubj">נושא${newTopic ? '' : ' (תשובה באותו שרשור)'}</label><input id="waSubj" value="${esc(subj)}" ${newTopic ? '' : 'readonly'}></div>
@@ -253,7 +254,7 @@ function waEmailTpl(key) {
   const c = { name: _wa.ent.name, contact_person: _wa.ent.contact_person };
   const t = _commTemplate(key, c);
   const ta = document.getElementById('waText'); if (ta) ta.value = t.body || '';
-  const sj = document.getElementById('waSubj'); if (sj && !sj.readOnly && !sj.value) sj.value = t.subject || '';
+  const sj = document.getElementById('waSubj'); if (sj && !sj.readOnly && (!sj.value || sj.value === WA_EMAIL_DEFAULT_SUBJ)) sj.value = t.subject || sj.value;
 }
 
 // כתובת/מספר שהוזנו בשיחה — נשמרים בכרטיס לפני השליחה
@@ -275,9 +276,9 @@ async function waSendEmail() {
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) { toast('כתובת מייל לא תקינה', true); return; }
     try { await _waSaveContact('email', v); } catch (e) { toast('לא הצלחתי לשמור את המייל בכרטיס', true); return; }
   }
-  const subject = String((document.getElementById('waSubj') || {}).value || '').trim();
   const newTopic = _wa.newTopic || !_wa.msgs.some(m => _waCh(m) === 'email');
-  if (newTopic && !subject) { toast('חסר נושא למייל', true); return; }
+  // מייל ראשון בלי נושא: לא חוסמים (אנשי מכירות פספסו את השדה ונתקעו) — נושא ברירת מחדל
+  const subject = String((document.getElementById('waSubj') || {}).value || '').trim() || (newTopic ? WA_EMAIL_DEFAULT_SUBJ : '');
   const body = { text, subject, new_topic: newTopic };
   body[_wa.type === 'customer' ? 'customer_id' : 'lead_id'] = _wa.id;
   const btn = document.getElementById('waSendBtn'); if (btn) btn.disabled = true;
