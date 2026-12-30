@@ -5,7 +5,8 @@
 // שלו (customers.weekly_reminder_slot, או ברירת המחדל במופע
 // settings.weekly_reminder_time = "שלישי 20:00", שעון ישראל), נשלח
 // מתיבת העיתון (send-email ← GMAIL_USER) מייל חם שמבקש עדכון לגבי
-// המודעות של השבוע לגיליון הקרוב. הלקוח פשוט משיב למייל.
+// המודעות של השבוע לגיליון הקרוב. הלקוח פשוט משיב למייל, והתשובה חוזרת
+// לאותה תיבה ששלחה (Reply-To = GMAIL_USER), לא לתיבת ברירת המחדל של send-email.
 //
 // תזמון: פעם בשעה (Dashboard → Integrations → Cron, כמו committee-digest:
 // Authorization עם מפתח ה-anon + כותרת x-cron-secret עם CRON_SECRET).
@@ -160,7 +161,7 @@ Deno.serve(async (req) => {
       const res = await fetch(SUPABASE_URL + '/functions/v1/send-email', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + SERVICE_ROLE, apikey: SERVICE_ROLE },
-        body: JSON.stringify({ to, subject: msg.subject, body: msg.text, customer_id: c?.id || undefined })
+        body: JSON.stringify({ to, subject: msg.subject, body: msg.text, customer_id: c?.id || undefined, reply_to: Deno.env.get('GMAIL_USER') || undefined })
       });
       const out = await res.json().catch(() => ({}));
       return out?.ok ? { ok: true } : { ok: false, error: out?.detail || out?.error || 'http ' + res.status };
